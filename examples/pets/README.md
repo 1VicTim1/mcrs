@@ -39,6 +39,9 @@ Walk away to see the difference. To see that a panic is more important than the 
 - searches each 10th tick for the nearest valid target with `MobTargets::nearest`;
 - holds an attack target with `MobGoals::want_target` and raises an alert with `TargetAlert`.
 
+No mob walks to a block more than 16 blocks from the spawn point. `src/pasture_plugin.rs` changes
+such an order in `PathOrderRequest`, and the mob walks to the spawn point.
+
 The goals of one mob have priorities: a smaller number wins. The panic of a pig has 1, the pet
 goal has 3 and the stroll has 6.
 The zombie watch is in the list of target goals, so it does not compete with these goals.
