@@ -2,19 +2,19 @@ use bevy_ecs::change_detection::{DetectChanges, DetectChangesMut, Ref};
 use bevy_ecs::message::{MessageReader, MessageWriter};
 use bevy_ecs::query::With;
 use bevy_ecs::system::{Commands, Query, Res};
-use mcrs_minecraft_damage::max_health;
-use mcrs_minecraft_engine_damage::{Dying, Health, HealthRequest, RespawnRequest};
+use mcrs_minecraft_damage::{Air, max_health};
 use mcrs_minecraft_engine_dimension::DimensionLabel;
 use mcrs_minecraft_engine_dimension::RunningDimensions;
 use mcrs_minecraft_engine_entity::{
     ChangeDimensionRequest, DimensionChangeCause, FallDistance, Player,
 };
+use mcrs_minecraft_engine_health::{Dying, Health, HealthRequest, RespawnRequest};
 use mcrs_minecraft_engine_mob_attributes::Attributes;
 use mcrs_minecraft_engine_player::PlayerRespawned;
 use mcrs_minecraft_engine_player_flow::EnterLevel;
 use mcrs_minecraft_engine_player_state::{
-    Arrival, PlayerFileState, PlayerRequest, PlayerSprinting, SentAbilities, ShiftKey,
-    UnloadedClient,
+    Arrival, FireTicks, FrozenTicks, PlayerFood, PlayerRequest, PlayerSprinting, PortalCooldown,
+    SentAbilities, ShiftKey, UnloadedClient,
 };
 use mcrs_minecraft_engine_shared::PlayerFlying;
 use mcrs_minecraft_game_mode::{AbilitySpeeds, PlayerGameMode};
@@ -23,9 +23,16 @@ use mcrs_minecraft_protocol_clientbound::clientbound::ClientboundPlayerAbilities
 
 use crate::send_health::SentHealth;
 
+type FileState<'a> = (
+    &'a mut PlayerFood,
+    &'a mut FireTicks,
+    &'a mut FrozenTicks,
+    &'a mut PortalCooldown,
+);
+
 type RespawnedPlayer<'a> = (
     &'a Health,
-    &'a mut PlayerFileState,
+    FileState<'a>,
     Option<&'a mut FallDistance>,
     &'a PlayerGameMode,
     &'a mut AbilitySpeeds,
@@ -34,8 +41,9 @@ type RespawnedPlayer<'a> = (
     &'a Attributes,
     Option<&'a mut UnloadedClient>,
     Option<Ref<'a, PlayerSprinting>>,
-    Option<&'a mut ShiftKey>,
+    Option<&'a ShiftKey>,
     Option<&'a Dying>,
+    Option<&'a Air>,
 );
 
 pub(crate) fn respawn_players(
@@ -54,7 +62,7 @@ pub(crate) fn respawn_players(
         let player = request.player;
         let Ok((
             current,
-            mut file_state,
+            (mut food, mut fire, mut frozen, mut portal_cooldown),
             fall_distance,
             game_mode,
             mut speeds,
@@ -65,6 +73,7 @@ pub(crate) fn respawn_players(
             sprinting,
             shift,
             dying,
+            air,
         )) = players.get_mut(player)
         else {
             continue;
@@ -88,7 +97,10 @@ pub(crate) fn respawn_players(
             player,
             max_health(attributes.instances()),
         ));
-        reset_file_state(&mut file_state);
+        food.set_if_neq(PlayerFood::default());
+        fire.set_if_neq(FireTicks::default());
+        frozen.set_if_neq(FrozenTicks::default());
+        portal_cooldown.set_if_neq(PortalCooldown::default());
         if let Some(mut fall_distance) = fall_distance {
             fall_distance.set_if_neq(FallDistance::default());
         }
@@ -99,15 +111,20 @@ pub(crate) fn respawn_players(
         if let Some(sprinting) = sprinting.filter(|sprinting| sprinting.is_sprinting()) {
             placements.write(PlayerRequest::stop_sprint(player, sprinting.last_changed()));
         }
-        if let Some(mut shift) = shift {
-            shift.set_if_neq(ShiftKey(false));
+        if air.is_some_and(|air| *air != Air::default()) {
+            commands.entity(player).try_insert(Air::default());
+        }
+        if shift.is_some_and(|shift| shift.0) {
+            commands.entity(player).try_insert(ShiftKey(false));
         }
         match unloaded {
             Some(mut unloaded) => {
                 unloaded.set_if_neq(UnloadedClient::default());
             }
             None => {
-                commands.entity(player).insert(UnloadedClient::default());
+                commands
+                    .entity(player)
+                    .try_insert(UnloadedClient::default());
             }
         }
         if own.as_deref().map(|own| own.0) != Some(request.dimension) {
@@ -126,19 +143,9 @@ pub(crate) fn respawn_players(
                 ..Arrival::absolute(request.transform)
             },
         });
-        commands.entity(player).remove::<SentHealth>();
+        commands.entity(player).try_remove::<SentHealth>();
         if !dying.is_some_and(|dying| dying.state().corpse_removed()) {
             respawned.write(PlayerRespawned { player });
         }
     }
-}
-
-fn reset_file_state(state: &mut PlayerFileState) {
-    let fresh = PlayerFileState::default();
-    state.food_level = fresh.food_level;
-    state.food_saturation_level = fresh.food_saturation_level;
-    state.food_exhaustion_level = fresh.food_exhaustion_level;
-    state.fire = fresh.fire;
-    state.ticks_frozen = fresh.ticks_frozen;
-    state.portal_cooldown = fresh.portal_cooldown;
 }
