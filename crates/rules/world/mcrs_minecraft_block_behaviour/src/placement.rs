@@ -18,6 +18,7 @@ pub struct PlaceRequest {
 pub struct Placement {
     pub target: BlockPos,
     pub state: BlockStateId,
+    pub other: Option<(BlockPos, BlockStateId)>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

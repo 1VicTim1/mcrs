@@ -449,3 +449,80 @@ fn gate_reads_both_sides_when_the_first_holds_a_wall() {
         assert_eq!(result, Err(Unavailable::Unloaded), "facing {facing}");
     }
 }
+
+#[test]
+fn plc_prt_001_to_003_the_whole_pair_or_neither_part() {
+    let up = Direction::Up.normal();
+    for (block, base, first, second, direction) in [
+        (
+            "oak_door",
+            "stone",
+            "oak_door[half=lower]",
+            "oak_door[half=upper]",
+            Direction::Up,
+        ),
+        (
+            "iron_door",
+            "stone",
+            "iron_door[half=lower]",
+            "iron_door[half=upper]",
+            Direction::Up,
+        ),
+        (
+            "red_bed",
+            "stone",
+            "red_bed[part=foot]",
+            "red_bed[part=head]",
+            Direction::North,
+        ),
+        (
+            "tall_grass",
+            "dirt",
+            "tall_grass[half=lower]",
+            "tall_grass[half=upper]",
+            Direction::Up,
+        ),
+        (
+            "sunflower",
+            "dirt",
+            "sunflower[half=lower]",
+            "sunflower[half=upper]",
+            Direction::Up,
+        ),
+        (
+            "large_fern",
+            "dirt",
+            "large_fern[half=lower]",
+            "large_fern[half=upper]",
+            Direction::Up,
+        ),
+    ] {
+        let mut world = World::default();
+        let other = P + direction.normal();
+        world.strict(P - up, block_state(base));
+        world.strict(other, block_state("stone"));
+        world.place(P - up, block);
+        assert_eq!(
+            [world.get(P), world.get(other)],
+            [BlockStateId::AIR, block_state("stone")],
+            "{block}"
+        );
+        world.strict(other, BlockStateId::AIR);
+        world.place(P - up, block);
+        assert_eq!(
+            [world.get(P), world.get(other)],
+            [block_state(first), block_state(second)],
+            "{block}"
+        );
+    }
+}
+
+#[test]
+fn plc_lod_001_an_unloaded_head_leaves_no_foot() {
+    let mut world = World::default();
+    let foot = BlockPos::new(0, 64, -16);
+    let base = foot - Direction::Up.normal();
+    world.strict(base, block_state("stone"));
+    world.place(base, "red_bed");
+    assert_eq!(world.get(foot), BlockStateId::AIR);
+}
