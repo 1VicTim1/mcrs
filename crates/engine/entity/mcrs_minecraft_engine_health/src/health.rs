@@ -2,16 +2,14 @@ use bevy_ecs::change_detection::DetectChangesMut;
 use bevy_ecs::component::Component;
 use bevy_ecs::entity::Entity;
 use bevy_ecs::lifecycle::HookContext;
-use bevy_ecs::query::QueryData;
-use bevy_ecs::resource::Resource;
+use bevy_ecs::query::{Has, QueryData};
 use bevy_ecs::system::Commands;
 use bevy_ecs::world::DeferredWorld;
-use mcrs_minecraft_damage::{
-    DamageTypeRules, DyingState, HealthState, HitRecordState, HurtBy, HurtTimersState,
-};
+use mcrs_minecraft_damage::{DyingState, HealthState, HitRecordState, HurtTimersState};
 use mcrs_minecraft_engine_entity::Player;
 
-use crate::DamageRequest;
+use crate::shown_health::ShownHealth;
+use crate::timer_work::{TimerList, TimerWork};
 
 #[derive(Component, Debug, PartialEq)]
 #[require(
@@ -112,18 +110,6 @@ pub(crate) fn stated_amount(amount: f32) -> Option<f32> {
     amount.is_finite().then(|| amount.max(0.0))
 }
 
-pub(crate) fn note_attacker(
-    mut commands: Commands,
-    request: &DamageRequest,
-    types: &DamageTypeRules,
-    tick: u64,
-) {
-    let source = &request.hit.source;
-    if let Some(hurt_by) = HurtBy::of(source, types.tags(source.damage_type), tick) {
-        commands.entity(request.target.entity).insert(hurt_by);
-    }
-}
-
 pub(crate) fn follow_health(
     mut commands: Commands,
     work: &mut TimerWork,
@@ -131,16 +117,16 @@ pub(crate) fn follow_health(
     list: TimerList,
     health: &HealthState,
     timers: &HurtTimersState,
-    dying: Option<&Dying>,
+    change: DyingChange,
 ) {
-    match dying_change(health.has_health(), dying.is_some()) {
+    match change {
         DyingChange::Remove => {
-            commands.entity(target).remove::<Dying>();
+            commands.entity(target).try_remove::<Dying>();
         }
         DyingChange::Insert => {
             commands
                 .entity(target)
-                .insert(Dying::new(DyingState::default(), DyingCause::Death));
+                .try_insert(Dying::new(DyingState::default(), DyingCause::Death));
         }
         DyingChange::Keep => {}
     }
@@ -156,7 +142,7 @@ fn follow_inserted_health(mut world: DeferredWorld, context: HookContext) {
     let Some(health) = entity.get::<Health>() else {
         return;
     };
-    match dying_change(health.has_health(), entity.contains::<Dying>()) {
+    match DyingChange::of(entity.contains::<Dying>(), health.has_health()) {
         DyingChange::Remove => {
             world
                 .commands()
@@ -174,17 +160,23 @@ fn follow_inserted_health(mut world: DeferredWorld, context: HookContext) {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum DyingChange {
+pub(crate) enum DyingChange {
     Remove,
     Insert,
     Keep,
 }
 
-const fn dying_change(has_health: bool, dying: bool) -> DyingChange {
-    match (has_health, dying) {
-        (true, true) => DyingChange::Remove,
-        (false, false) => DyingChange::Insert,
-        (true, false) | (false, true) => DyingChange::Keep,
+impl DyingChange {
+    pub(crate) const fn between(previous: &HealthState, next: &HealthState) -> Self {
+        Self::of(!previous.has_health(), next.has_health())
+    }
+
+    const fn of(dying: bool, has_health: bool) -> Self {
+        match (dying, has_health) {
+            (true, true) => Self::Remove,
+            (false, false) => Self::Insert,
+            (true, false) | (false, true) => Self::Keep,
+        }
     }
 }
 
@@ -194,30 +186,53 @@ pub(crate) struct HealthParts {
     health: &'static mut Health,
     timers: &'static mut HurtTimers,
     record: &'static mut HitRecord,
-    pub(crate) dying: Option<&'static Dying>,
     pub(crate) player: Option<&'static Player>,
+    pub(crate) shows_health: Has<ShownHealth>,
 }
 
-#[derive(Clone, Copy)]
-pub(crate) struct HealthSnapshot {
-    pub(crate) health: HealthState,
-    pub(crate) timers: HurtTimersState,
-    pub(crate) record: HitRecordState,
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct HealthSnapshot {
+    pub health: HealthState,
+    pub timers: HurtTimersState,
+    pub record: HitRecordState,
+}
+
+impl HealthSnapshot {
+    const fn of(health: &Health, timers: &HurtTimers, record: &HitRecord) -> Self {
+        Self {
+            health: *health.state(),
+            timers: *timers.state(),
+            record: *record.state(),
+        }
+    }
+}
+
+impl HealthPartsReadOnlyItem<'_, '_> {
+    pub(crate) fn load(&self) -> HealthSnapshot {
+        HealthSnapshot::of(self.health, self.timers, self.record)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Stored {
+    Changed,
+    Same,
 }
 
 impl HealthPartsItem<'_, '_> {
     pub(crate) fn load(&self) -> HealthSnapshot {
-        HealthSnapshot {
-            health: *self.health.state(),
-            timers: *self.timers.state(),
-            record: *self.record.state(),
-        }
+        HealthSnapshot::of(&self.health, &self.timers, &self.record)
     }
 
-    pub(crate) fn store(&mut self, next: &HealthSnapshot) {
-        self.health.set_if_neq(Health::new(next.health));
-        self.timers.set_if_neq(HurtTimers::new(next.timers));
+    pub(crate) fn store(&mut self, next: &HealthSnapshot) -> Stored {
         self.record.set_if_neq(HitRecord::new(next.record));
+        let health = self.health.set_if_neq(Health::new(next.health));
+        let timers = self.timers.set_if_neq(HurtTimers::new(next.timers));
+        if health || timers {
+            Stored::Changed
+        } else {
+            Stored::Same
+        }
     }
 }
 
@@ -238,99 +253,5 @@ fn track_inserted_timers(mut world: DeferredWorld, context: HookContext) {
     let list = TimerList::of(entity.get::<Player>());
     if let Some(mut work) = world.get_resource_mut::<TimerWork>() {
         work.add(context.entity, list);
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum TimerList {
-    Players,
-    Others,
-}
-
-impl TimerList {
-    pub(crate) const fn of(player: Option<&Player>) -> Self {
-        match player {
-            Some(_) => Self::Players,
-            None => Self::Others,
-        }
-    }
-}
-
-#[derive(Resource, Debug, Default)]
-pub(crate) struct TimerWork {
-    others: WorkList,
-    players: WorkList,
-    merged: Vec<Entity>,
-}
-
-#[derive(Debug, Default)]
-pub(crate) struct WorkList {
-    entities: Vec<Entity>,
-    sorted: usize,
-}
-
-impl TimerWork {
-    pub(crate) fn add(&mut self, entity: Entity, list: TimerList) {
-        match list {
-            TimerList::Players => self.players.entities.push(entity),
-            TimerList::Others => self.others.entities.push(entity),
-        }
-    }
-
-    pub(crate) fn has_others(&self) -> bool {
-        !self.others.entities.is_empty()
-    }
-
-    pub(crate) fn has_players(&self) -> bool {
-        !self.players.entities.is_empty()
-    }
-
-    pub(crate) fn others(&mut self) -> &mut WorkList {
-        self.others.deduplicate(&mut self.merged);
-        &mut self.others
-    }
-
-    pub(crate) fn players(&mut self) -> &mut WorkList {
-        self.players.deduplicate(&mut self.merged);
-        &mut self.players
-    }
-}
-
-impl WorkList {
-    pub(crate) fn iter(&self) -> impl Iterator<Item = Entity> {
-        self.entities.iter().copied()
-    }
-
-    fn deduplicate(&mut self, merged: &mut Vec<Entity>) {
-        let Some((carried, added)) = self.entities.split_at_mut_checked(self.sorted) else {
-            return;
-        };
-        if added.is_empty() {
-            return;
-        }
-        added.sort_unstable();
-        merged.clear();
-        let mut carried = carried.iter().copied().peekable();
-        let mut added = added.iter().copied().peekable();
-        loop {
-            let next = match (carried.peek(), added.peek()) {
-                (Some(&left), Some(&right)) if right < left => added.next(),
-                (Some(_), _) => carried.next(),
-                (None, _) => added.next(),
-            };
-            let Some(next) = next else {
-                break;
-            };
-            if merged.last() != Some(&next) {
-                merged.push(next);
-            }
-        }
-        core::mem::swap(&mut self.entities, merged);
-        self.sorted = self.entities.len();
-    }
-
-    pub(crate) fn retain(&mut self, keep: impl FnMut(&Entity) -> bool) {
-        self.entities.retain(keep);
-        self.sorted = self.entities.len();
     }
 }
