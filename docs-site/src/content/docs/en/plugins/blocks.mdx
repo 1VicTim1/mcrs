@@ -53,12 +53,14 @@ sources:
   - crates/engine/player/mcrs_minecraft_engine_player/src/lib.rs
   - crates/rules/world/mcrs_minecraft_simulation/src/shard.rs
   - docs/spec/block-connections.md
+  - crates/rules/world/mcrs_minecraft_block_support/src/connections.rs
+  - pr:1344
   - pr:1080
   - pr:1081
 verified:
-  snapshot: 26.4-snapshot-7
-  commit: 1cf84286c
-  date: 2026-11-30
+  snapshot: "26.4"
+  commit: f8fb518ba
+  date: 2026-12-24
 ---
 
 import Status from '~/components/Status.astro';
@@ -154,7 +156,7 @@ The drops are data. A data pack that changes the loot table of a block changes w
 
 The server calls both functions once, when the app finishes its build, and all dimension worlds share the result. Add your `BlockTablesPlugin` after the plugin that loads the registries, for example after `MinecraftServerPlugins`. If a registry resource is missing, the server logs an error and stops.
 
-The behaviour implements `BlockBehaviour`, and the drops implement `BlockDrops`. The vanilla behaviour is `SupportAndConnections` of `mcrs_minecraft_block_support`, and the vanilla drops are `VanillaBlockDrops`. `BlockSupport` alone handles only the loss of support, so it refuses every placement and breaks only the hit half of a door. The method `other_part` of `BlockBehaviour` names the block that breaks together with the hit block. To replace the rules, disable `VanillaBlocksPlugin` and add your own `BlockTablesPlugin`. This example keeps the vanilla behaviour and drops nothing:
+The behaviour implements `BlockBehaviour`, and the drops implement `BlockDrops`. The vanilla behaviour is `SupportAndConnections` of `mcrs_minecraft_block_support`, and the vanilla drops are `VanillaBlockDrops`. `SupportAndConnections` joins the support rules of `BlockSupport`, the placement rules and the connections of fences, glass panes, bars, walls and fence gates, which change their shape with their neighbours.[^pr1344] `BlockSupport` alone handles only the loss of support, so it refuses every placement and breaks only the hit half of a door. The method `other_part` of `BlockBehaviour` names the block that breaks together with the hit block. To replace the rules, disable `VanillaBlocksPlugin` and add your own `BlockTablesPlugin`. This example keeps the vanilla behaviour and drops nothing:
 
 ```rust
 use bevy_app::PluginGroup;
@@ -249,8 +251,6 @@ A falling block is a moving entity. It has the motion components, such as `Trans
 
 ## Not there yet
 
-The connections of fences, panes, bars, walls and gates have a [specification](https://github.com/PfauLabs/mcrs/blob/main/docs/spec/block-connections.md), but the vanilla connection rules are not implemented yet. Configuring the neighbour-update chain limit does not add those rules.[^pr1081]
-
 A plugin cannot refuse a break, and it can refuse a placement only by replacing the whole vanilla placement plugin. Public block break and block place events that a plugin can cancel are planned. After a cancel, the engine would send the client what it needs to undo its prediction, for example the block back. The plan sets a direction without a promise.[^283]
 
 A plugin cannot give one kind of block its own behaviour either. A dimension world runs one set of block rules, the one that `BlockTablesPlugin` selects, so a second set replaces the vanilla rules instead of joining them. A rule can set blocks, schedule ticks and start a fall, but it cannot start anything else outside the blocks, such as an entity of its own. The plan is a way to combine the rules of several plugins and a general effect that a rule can emit.[^785]
@@ -268,4 +268,5 @@ Next: [Add a command](/docs/en/plugins/commands/).
 [^785]: <Status issue={785} /> Block behaviours from plugins: compose them and let a rule emit an effect.
 [^pr1064]: <Status pr={1064} state="works" /> Sends placement swings to current observers before the block update.
 [^pr1080]: <Status pr={1080} state="works" /> Makes the neighbour-update chain limit a field of the vanilla blocks plugin.
-[^pr1081]: <Status pr={1081} state="works" /> Adds the block-connection specification and captured experiments; implementation remains separate.
+[^pr1081]: <Status pr={1081} state="works" /> Adds the block-connection specification and captured experiments.
+[^pr1344]: <Status pr={1344} state="works" /> Implements the connections of fences, panes, bars, walls and gates from the [specification](https://github.com/PfauLabs/mcrs/blob/main/docs/spec/block-connections.md).
