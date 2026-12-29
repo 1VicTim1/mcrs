@@ -1,6 +1,6 @@
 use mcrs_minecraft_block::block_schema::PropertyValue;
 use mcrs_minecraft_block::definition::{BlockDefinitions, BlockEntry, BlockStateFlags};
-use mcrs_minecraft_block_behaviour::{PlaceRequest, Placement, WriteRefusal};
+use mcrs_minecraft_block_behaviour::{PlaceRequest, PlacedCell, Placement, WriteRefusal};
 use mcrs_minecraft_block_key::block_keys::Block;
 use mcrs_minecraft_block_key::fluid_keys::Fluid;
 use mcrs_minecraft_core::{Axis, Direction, Rotation};
@@ -274,7 +274,7 @@ impl BlockPlacing {
                 return Ok(Placement {
                     target,
                     state: at(choice)?,
-                    other: None,
+                    additional: None,
                 });
             }
             Parts::Bed => (horizontal_look(request), 2, 0),
@@ -294,7 +294,10 @@ impl BlockPlacing {
         Ok(Placement {
             target,
             state: at(choice * width + hinge)?,
-            other: Some((other, at(other_choice * width + hinge + 1)?)),
+            additional: Some(PlacedCell {
+                pos: other,
+                state: at(other_choice * width + hinge + 1)?,
+            }),
         })
     }
 
@@ -318,13 +321,16 @@ impl BlockPlacing {
         };
         let left_side = side(right.opposite())?;
         let right_side = side(right)?;
-        if left_side.0 != right_side.0 {
-            return Ok(left_side.0);
+        if (left_side.0 && !right_side.0) || right_side.1 > left_side.1 {
+            return Ok(true);
         }
-        if left_side.1 != right_side.1 {
-            return Ok(right_side.1 > left_side.1);
+        if (right_side.0 && !left_side.0) || right_side.1 < left_side.1 {
+            return Ok(false);
         }
+        let offset = request.clicked.as_ivec3() - target.as_ivec3();
         let [x, _, z] = request.cursor;
+        let x = x + offset.x as f32;
+        let z = z + offset.z as f32;
         Ok(match right {
             Direction::East => x > 0.5,
             Direction::West => x < 0.5,

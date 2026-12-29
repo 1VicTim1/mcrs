@@ -1,6 +1,6 @@
 use mcrs_minecraft_block::definition::BlockDefinitions;
 use mcrs_minecraft_block_behaviour::{
-    BlockBehaviour, PlaceRequest, Placement, WorldKinds, WriteRefusal,
+    BlockBehaviour, PlaceRequest, PlacedCell, Placement, WorldKinds, WriteRefusal,
 };
 use mcrs_minecraft_block_key::block_keys::Block;
 use mcrs_minecraft_block_support::{BlockPlacing, Spot};
@@ -194,7 +194,10 @@ fn plc_prt_004_support_and_005_hinge() {
             })
         })
         .unwrap();
-        let (upper, top) = placement.other.unwrap();
+        let PlacedCell {
+            pos: upper,
+            state: top,
+        } = placement.additional.unwrap();
         for (pos, part) in [(target, placement.state), (upper, top)] {
             let entry = blocks().owner(part).unwrap();
             let water = if pos == wet { "true" } else { "false" };
@@ -222,7 +225,10 @@ fn plc_prt_004_support_and_005_hinge() {
             Ok(Placement {
                 target,
                 state: part("lower"),
-                other: Some((target + Direction::Up.normal(), part("upper")))
+                additional: Some(PlacedCell {
+                    pos: target + Direction::Up.normal(),
+                    state: part("upper")
+                })
             }),
             "{beside}"
         );
@@ -309,9 +315,76 @@ fn plc_prt_005_rotating_the_click_rotates_both_door_halves() {
                 Ok(Placement {
                     target,
                     state: door("lower"),
-                    other: Some((target + Direction::Up.normal(), door("upper")))
+                    additional: Some(PlacedCell {
+                        pos: target + Direction::Up.normal(),
+                        state: door("upper")
+                    })
                 })
             );
         }
+    }
+}
+
+#[test]
+fn plc_prt_005_side_face_cursor_and_door_balance() {
+    let target = P + Direction::Up.normal();
+    let right = target + Direction::East.normal();
+    let left = target + Direction::West.normal();
+    let upper_right = right + Direction::Up.normal();
+    for (clicked, face, cursor, neighbours) in [
+        (
+            right,
+            Direction::West,
+            [0.0, 0.25, 0.5],
+            [(right, state("oak_slab", &[])); 3],
+        ),
+        (
+            P,
+            Direction::Up,
+            [0.25, 1.0, 0.5],
+            [
+                (right, state("oak_door", &[("half", "lower")])),
+                (upper_right, state("stone", &[])),
+                (left, BlockStateId::AIR),
+            ],
+        ),
+    ] {
+        let request = PlaceRequest {
+            clicked,
+            face,
+            cursor,
+            yaw: 180.0,
+            pitch: 0.0,
+            sneaking: false,
+            held: state("oak_door", &[]),
+        };
+        let placement = BlockBehaviour::<WorldKinds>::place(&RULES.1, &request, |pos| {
+            Ok(if pos == P {
+                state("stone", &[])
+            } else {
+                neighbours
+                    .iter()
+                    .find(|(at, _)| *at == pos)
+                    .map_or(BlockStateId::AIR, |(_, state)| *state)
+            })
+        })
+        .unwrap();
+        let door = |half| {
+            state(
+                "oak_door",
+                &[("half", half), ("facing", "north"), ("hinge", "right")],
+            )
+        };
+        assert_eq!(
+            placement,
+            Placement {
+                target,
+                state: door("lower"),
+                additional: Some(PlacedCell {
+                    pos: target + Direction::Up.normal(),
+                    state: door("upper"),
+                })
+            }
+        );
     }
 }

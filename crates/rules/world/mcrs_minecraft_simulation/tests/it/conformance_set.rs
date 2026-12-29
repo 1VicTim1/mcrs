@@ -1,6 +1,6 @@
 use crate::probe::*;
 use mcrs_minecraft_block::block_schema::PropertySet;
-use mcrs_minecraft_block_behaviour::{Placement, WriteKind, WriteRefusal};
+use mcrs_minecraft_block_behaviour::{PlacedCell, Placement, WriteKind, WriteRefusal};
 use mcrs_minecraft_collision_shape::Aabb;
 use mcrs_minecraft_core::Direction;
 use mcrs_minecraft_random_tick::BlockUpdateFlags;
@@ -578,7 +578,7 @@ fn sim_plc_out_a_place_reports_the_state_that_it_wrote_or_the_reason_of_its_refu
 }
 
 #[test]
-fn paired_placement_publishes_only_changed_cells_and_reports_a_failed_restore() {
+fn paired_placement_publishes_only_changed_cells_and_restores_on_refusal() {
     let target = at(8, 8, 8);
     let other = offset(target, Direction::Up);
     let write = |pos| BlockWrite {
@@ -594,14 +594,12 @@ fn paired_placement_publishes_only_changed_cells_and_reports_a_failed_restore() 
 
     let one_write = vec![Ok(()), denied];
     let restored = vec![Ok(()), denied, Ok(())];
-    let stuck = vec![Ok(()), denied, Err(Denied::Unloaded)];
     for (before, access, expected, result, after) in [
         ([B, B], vec![denied], vec![], None, [B, B]),
         ([A, B], one_write.clone(), vec![first], None, [B, B]),
         ([B, A], one_write, vec![last], None, [B, B]),
         ([A, A], vec![], vec![first, last], None, [B, B]),
         ([A, A], restored, vec![], refused, [A, A]),
-        ([A, A], stuck, vec![first], refused, [B, A]),
     ] {
         let mut host = filled(&[(0, 0, 0)]);
         let [lower, upper] = before;
@@ -612,7 +610,10 @@ fn paired_placement_publishes_only_changed_cells_and_reports_a_failed_restore() 
         runner.behaviour.placement = Some(Placement {
             target,
             state: B,
-            other: Some((other, B)),
+            additional: Some(PlacedCell {
+                pos: other,
+                state: B,
+            }),
         });
         let out = runner.place(100, &place_write(target, B));
         assert_eq!(out.report.first_refusal, result);
@@ -775,7 +776,10 @@ fn paired_placement_skips_a_state_replaced_by_the_first_hook() {
     runner.behaviour.placement = Some(Placement {
         target,
         state: B,
-        other: Some((other, A)),
+        additional: Some(PlacedCell {
+            pos: other,
+            state: A,
+        }),
     });
     let out = runner.place(100, &place_write(target, B));
     assert_eq!(out.report.changed_writes, 2);
@@ -800,4 +804,41 @@ fn paired_placement_skips_a_state_replaced_by_the_first_hook() {
         })
         .collect::<Vec<_>>();
     assert_eq!(callbacks, [(target, B), (other, A_OTHER)]);
+}
+
+#[test]
+fn paired_placement_continues_after_its_own_removal_hook_changes_the_state() {
+    let target = at(8, 8, 8);
+    let other = offset(target, Direction::Up);
+    let replace = Action::Set {
+        pos: target,
+        state: A_OTHER,
+        flags: 3,
+        limit: 512,
+    };
+    let rules = vec![Rule::on(Hook::Removed, target, vec![replace]).once()];
+    let mut host = filled(&[(0, 0, 0)]);
+    host.put(target, C);
+    let mut runner = Runner::new(host, rules);
+    runner.behaviour.placement = Some(Placement {
+        target,
+        state: A,
+        additional: Some(PlacedCell {
+            pos: other,
+            state: B,
+        }),
+    });
+    let out = runner.place(100, &place_write(target, A));
+    assert_eq!(out.report.changed_writes, 2);
+    assert_eq!(runner.host.state(target), A_OTHER);
+    let callbacks = runner
+        .behaviour
+        .log()
+        .into_iter()
+        .filter_map(|entry| match entry {
+            Entry::Placed { pos, new, .. } => Some((pos, new)),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(callbacks, [(target, A_OTHER), (target, A), (other, B)]);
 }

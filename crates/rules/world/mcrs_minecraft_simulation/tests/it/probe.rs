@@ -177,6 +177,7 @@ pub enum Hook {
     FluidTick,
     BlockEvent,
     Placed,
+    Removed,
     Neighbour,
 }
 
@@ -512,6 +513,7 @@ impl BlockBehaviour<ProbeKinds> for ProbeBehaviour {
             old,
             moved_by_piston,
         });
+        self.run(cx, Hook::Removed, at);
     }
 
     fn placed<W: StepBlocks + StepWrites + StepSchedule<ProbeKinds> + StepUpdates<ProbeKinds>>(
@@ -584,7 +586,7 @@ impl BlockBehaviour<ProbeKinds> for ProbeBehaviour {
             Ok(Placement {
                 target,
                 state,
-                other: None,
+                additional: None,
             })
         } else {
             Err(WriteRefusal::Unsupported)

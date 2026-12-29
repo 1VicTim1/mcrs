@@ -552,7 +552,7 @@ where
         if self.obstructed(target, placement.state, write, entities) {
             return Err(WriteRefusal::Obstructed);
         }
-        let Some((other, second)) = placement.other else {
+        let Some(additional) = placement.additional else {
             let changed = self.set(
                 target,
                 placement.state,
@@ -562,21 +562,17 @@ where
             self.report(Ok(changed));
             return Ok(());
         };
+        let other = additional.pos;
         if target == other {
             return Err(WriteRefusal::NotPlaceable);
         }
         self.volume.access(SectionPos::from(other)).check_write()?;
         let first = self.stage_part(target, placement.state)?;
-        let last = match self.stage_part(other, second) {
+        let last = match self.stage_part(other, additional.state) {
             Ok(write) => write,
             Err(reason) => {
-                if let Some(write) = first
-                    && self.volume.set_block(target, write.old).is_err()
-                {
-                    bump(&mut self.out.report.refused_sets);
-                    self.out.writes.push(write);
-                    self.after_write(write, CASCADE_LIMIT);
-                    self.report(Ok(true));
+                if let Some(write) = first {
+                    self.volume.set_block(target, write.old)?;
                 }
                 return Err(reason);
             }
@@ -584,8 +580,9 @@ where
         let writes = first.into_iter().chain(last);
         self.out.writes.extend(writes.clone());
         for write in writes {
+            let current = self.volume.block(write.pos) == Ok(write.new);
             self.notify_removal(write);
-            if self.volume.block(write.pos) == Ok(write.new) {
+            if current && self.holds_block_of(write.pos, write.new) {
                 self.after_removal(write, CASCADE_LIMIT);
             }
             self.report(Ok(true));

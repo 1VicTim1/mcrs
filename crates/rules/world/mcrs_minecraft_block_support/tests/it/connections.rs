@@ -59,9 +59,13 @@ struct Host(SparseVolume);
 
 impl Host {
     fn new() -> Self {
+        Self::with_top(127)
+    }
+
+    fn with_top(top: i32) -> Self {
         let mut volume = SparseVolume::new(BoundingBox {
             min: BlockPos::new(-64, 0, -64),
-            max: BlockPos::new(63, 127, 63),
+            max: BlockPos::new(63, top, 63),
         });
         for x in -1..=1 {
             for y in 3..=5 {
@@ -227,7 +231,7 @@ impl World {
         self.step(Phase::Ingress, &[set]);
     }
 
-    fn place(&mut self, pos: BlockPos, block: &str) {
+    fn place(&mut self, pos: BlockPos, block: &str) -> StepOutput<WorldKinds> {
         let write = PlaceWrite {
             request: PlaceRequest {
                 clicked: pos,
@@ -248,6 +252,7 @@ impl World {
             policy: &SemanticOrder,
             config: &self.config,
         };
+        let mut out = StepOutput::default();
         let placed = env.place(
             StepState {
                 shard: &mut self.shard,
@@ -260,9 +265,10 @@ impl World {
                 write: &write,
                 entities: &NoEntities,
             },
-            &mut StepOutput::default(),
+            &mut out,
         );
         assert!(placed.is_ok(), "the volume owns each section: {placed:?}");
+        out
     }
 
     fn wait(&mut self, ticks: u32) {
@@ -279,7 +285,9 @@ impl World {
             Op::Set(pos, block, props) => self.set(*pos, block_state(block), props),
             Op::Strict(pos, text) => self.strict(*pos, super::state(RULES.0, text)),
             Op::Remove(pos) => self.set(*pos, BlockStateId::AIR, &[]),
-            Op::Place(pos, block) => self.place(*pos, block),
+            Op::Place(pos, block) => {
+                self.place(*pos, block);
+            }
             Op::Open => {}
             Op::Wait(ticks) => self.wait(*ticks),
         }
@@ -525,4 +533,26 @@ fn plc_lod_001_an_unloaded_head_leaves_no_foot() {
     world.strict(base, block_state("stone"));
     world.place(base, "red_bed");
     assert_eq!(world.get(foot), BlockStateId::AIR);
+}
+
+#[test]
+fn plc_lod_001_a_door_above_the_build_limit_changes_nothing() {
+    let mut world = World {
+        host: Host::with_top(95),
+        ..World::default()
+    };
+    let base = BlockPos::new(0, 94, 0);
+    let lower = base + Direction::Up.normal();
+    let stone = block_state("stone");
+    world.strict(base, stone);
+    let out = world.place(base, "oak_door");
+    assert_eq!(
+        out.report.first_refusal,
+        Some(mcrs_minecraft_block_behaviour::WriteRefusal::OutsideWorld)
+    );
+    assert!(out.writes.is_empty());
+    assert_eq!(
+        [world.get(base), world.get(lower)],
+        [stone, BlockStateId::AIR]
+    );
 }
