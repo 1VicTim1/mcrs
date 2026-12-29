@@ -170,7 +170,7 @@ What each crate is:
 - **`engine_session`.** The session of a player, its chunk view and the area of interest.
 - **`engine_section`.** The storage of sections and columns, and the world views.
 - **`engine_block_update`.** The block set request, the voxel update and the block drops. It
-  has a dependency of its own: `item_stack`, for the message `ItemDropped`.
+  has a dependency of its own: `item_stack`, for the message `BlockDropsRolled`.
 - **`engine_column_lifecycle`.** The loading, the tickets, the simulation area, the light gate
   and the trace of a column.
 - **`engine_world`.** The assembly: the dimension plugin, bundle and builders, and the server
@@ -598,7 +598,7 @@ plugin and the systems, and has 15 entries.
 
 - The system `spawn_requested` stays in the remainder, because its plugin registers it. It moves
   from `item_spawn_request.rs` into the new file `spawn_requested.rs`, with `FixedKey`. The
-  order `launch_block_drops`, `spawn_requested`, `spawn_motions` does not change.
+  order `release_block_drops`, `spawn_requested`, `spawn_motions` does not change.
 - Each item goes to the crate of its readers. Only the remainder reads `Owner` and `FixedKey`,
   so they stay in the remainder. The launch writes `Launching` and `LaunchSequence`, so they
   move with it.
