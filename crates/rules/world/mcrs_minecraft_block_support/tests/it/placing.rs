@@ -388,3 +388,88 @@ fn plc_prt_005_side_face_cursor_and_door_balance() {
         );
     }
 }
+
+#[test]
+fn plc_prt_006_chests_pair_only_with_a_matching_single_neighbour() {
+    let target = P + Direction::Up.normal();
+    let chest = |kind, water| {
+        state(
+            "chest",
+            &[("facing", "north"), ("type", kind), ("waterlogged", water)],
+        )
+    };
+    for (side, neighbour, sneaking, clicked_side, pair) in [
+        (
+            Direction::East,
+            chest("single", "true"),
+            false,
+            false,
+            Some(("left", "right")),
+        ),
+        (
+            Direction::West,
+            chest("single", "true"),
+            false,
+            false,
+            Some(("right", "left")),
+        ),
+        (Direction::East, chest("single", "true"), true, false, None),
+        (
+            Direction::East,
+            chest("single", "true"),
+            true,
+            true,
+            Some(("left", "right")),
+        ),
+        (Direction::East, chest("left", "true"), false, false, None),
+        (
+            Direction::East,
+            state("chest", &[("facing", "south")]),
+            false,
+            false,
+            None,
+        ),
+        (
+            Direction::East,
+            state("trapped_chest", &[]),
+            false,
+            false,
+            None,
+        ),
+    ] {
+        let other = target + side.normal();
+        let request = PlaceRequest {
+            clicked: if clicked_side { other } else { P },
+            face: if clicked_side {
+                side.opposite()
+            } else {
+                Direction::Up
+            },
+            cursor: [0.5, 1.0, 0.5],
+            yaw: 0.0,
+            pitch: 0.0,
+            sneaking,
+            held: state("chest", &[]),
+        };
+        let result = BlockBehaviour::<WorldKinds>::place(&RULES.1, &request, |pos| {
+            Ok(if pos == other {
+                neighbour
+            } else if pos == P {
+                state("stone", &[])
+            } else {
+                BlockStateId::AIR
+            })
+        });
+        assert_eq!(
+            result,
+            Ok(Placement {
+                target,
+                state: chest(pair.map_or("single", |(kind, _)| kind), "false"),
+                additional: pair.map(|(_, kind)| PlacedCell {
+                    pos: other,
+                    state: chest(kind, "true")
+                })
+            })
+        );
+    }
+}
