@@ -518,7 +518,8 @@ below replaces it. Step 6 stopped before a change, for four causes.
   ECS lints.
 - The state crate held `regrids`, `tile_edits`, `expired`, `crowd_candidates` and
   `stirred_tiles`. The pass writes the queues of these files. Thus the edits of the body grid
-  and each queue of a worker thread became public items of a layer 5 crate.
+  and each queue of a worker thread became public items of a layer 5 crate. (Superseded by
+  RFD 58: `stirred_tiles` is gone.)
 - The pass writes the field of `GridSlot` and the field `stepped_at` of `StepOutcome`. The table
   of the public items did not list them.
 
@@ -537,8 +538,7 @@ is `#![no_std]` with `alloc`. Its dependencies are `bevy_ecs`, `glam`, `collisio
   `MotionEffects`. A set is a name that crates order against. It lives in the lowest crate that
   its users share. The pass plugin still configures the order of the sets.
 - `Movers` is the sorted list of the entities that moved in the tick. It has the reader
-  `entities` and the writer `replace`, as `StirredTiles` has. `replace` keeps the order
-  invariant. The queues of the worker threads are a crate-private resource of the pass. The
+  `entities` and the writer `replace`. `replace` keeps the order invariant. The queues of the worker threads are a crate-private resource of the pass. The
   system drains each queue in place, so a queue keeps its capacity.
 - `GridSlot` loses its remove hook, because the hook writes `Regrids`. The pass plugin adds an
   observer of the removal of `GridSlot` with the same effect. The observer lives in
@@ -550,7 +550,8 @@ is `#![no_std]` with `alloc`. Its dependencies are `bevy_ecs`, `glam`, `collisio
 `collect_movers`, `collect_step_effects`, `living_flags`, `regrids`, `tile_edits`, `expired`,
 `crowd_candidates` and `stirred_tiles`. It has 12 entries. `collect_movers.rs` is new. It holds
 the queues of the movers, the system that calls `Movers::replace`, and its run condition. Each
-item that was crate-private stays crate-private.
+item that was crate-private stays crate-private. (Superseded by RFD 58: `stirred_tiles` is gone,
+and `rest_wake` wakes the resting entities.)
 
 One pass of determination 9 of RFD 14 over the pass crate, with the count of determination 17,
 gives four files. The step places each of them, because the rule applies to each crate.
