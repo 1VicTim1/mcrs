@@ -7,7 +7,7 @@ use mcrs_minecraft_block_behaviour::{
     StepWrites, WorldKinds, WriteRefusal,
 };
 use mcrs_minecraft_block_key::{block_keys::Block, block_tag_keys as tags};
-use mcrs_minecraft_core::{Axis, Direction, direction::DirectionSet};
+use mcrs_minecraft_core::{Axis, Direction, Rotation, direction::DirectionSet};
 use mcrs_minecraft_falling_block::GravityStates;
 use mcrs_minecraft_registries::Registries;
 use mcrs_minecraft_resource::TagKey;
@@ -286,8 +286,43 @@ impl BlockBehaviour<WorldKinds> for SupportAndConnections {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct ChestHalf {
+    toward: Direction,
+    single: BlockStateId,
+    partner: [BlockStateId; 2],
+}
+
+impl ChestHalf {
+    fn bake(entry: &BlockEntry, state: BlockStateId) -> Option<Self> {
+        let single = entry.with_text(state, "type", "single")?;
+        if single == state {
+            return None;
+        }
+        let facing = Direction::ALL
+            .into_iter()
+            .find(|dir| entry.with_text(state, "facing", dir.name()) == Some(state))?;
+        let right = Rotation::Clockwise90.rotate(facing);
+        let (toward, kind) = if entry.with_text(state, "type", "left") == Some(state) {
+            (right, "right")
+        } else {
+            (right.opposite(), "left")
+        };
+        let other = entry.with_text(state, "type", kind)?;
+        Some(Self {
+            toward,
+            single,
+            partner: [
+                entry.with_text(other, "waterlogged", "false")?,
+                entry.with_text(other, "waterlogged", "true")?,
+            ],
+        })
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct BlockConnections {
+    chests: StateTable<Option<ChestHalf>>,
     neighbours: StateTable<Bits>,
     subjects: StateTable<Option<StateSubject>>,
     kits: Vec<Kit>,
@@ -347,7 +382,15 @@ impl BlockConnections {
             subject.map(|subject| (subject.kit, subject.value, subject.table))
         })
         .unwrap_or_default();
+        let halves = definitions
+            .states()
+            .map(|state| ChestHalf::bake(definitions.owner(state)?, state));
+        let chests = StateTable::from_rows(halves, |half| {
+            half.map(|h| (h.single.number(), h.toward as u8))
+        })
+        .unwrap_or_default();
         Self {
+            chests,
             neighbours,
             subjects,
             kits,
@@ -379,6 +422,15 @@ impl BlockConnections {
         neighbour_state: BlockStateId,
         mut read: impl FnMut(BlockPos) -> Result<BlockStateId, Unavailable>,
     ) -> Option<BlockStateId> {
+        if let Some(half) = self.chests.get(state).copied().flatten() {
+            return Some(
+                if from == half.toward && !half.partner.contains(&neighbour_state) {
+                    half.single
+                } else {
+                    state
+                },
+            );
+        }
         let subject = self.subject(state)?;
         let mut kept = DirectionSet::all();
         match subject.kit.kind {

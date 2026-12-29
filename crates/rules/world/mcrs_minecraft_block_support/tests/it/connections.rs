@@ -434,6 +434,42 @@ fn vanilla_connections_fixture_matches_specification() {
 }
 
 #[test]
+fn brk_prt_006_only_the_surviving_half_becomes_single() {
+    for (facing, side) in [
+        ("north", Direction::East),
+        ("east", Direction::South),
+        ("south", Direction::West),
+        ("west", Direction::North),
+    ] {
+        for block in ["chest", "trapped_chest"] {
+            let state = |kind, water| {
+                block_state(&format!(
+                    "{block}[type={kind},facing={facing},waterlogged={water}]"
+                ))
+            };
+            for (kind, partner, direction) in
+                [("left", "right", side), ("right", "left", side.opposite())]
+            {
+                let mut world = World::default();
+                let other = P + direction.normal();
+                let survivor = state(kind, true);
+                world.strict(P, survivor);
+                world.strict(other, state(partner, false));
+                world.set(other, state(partner, true), &[]);
+                assert_eq!(world.get(P), survivor);
+                world.set(P + Direction::Up.normal(), block_state("stone"), &[]);
+                assert_eq!(world.get(P), survivor);
+                world.set(other, BlockStateId::AIR, &[]);
+                assert_eq!(
+                    [world.get(P), world.get(other)],
+                    [state("single", true), BlockStateId::AIR]
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn gate_reads_both_sides_when_the_first_holds_a_wall() {
     let (defs, rules) = &*RULES;
     let wall = super::state(defs, "cobblestone_wall");
