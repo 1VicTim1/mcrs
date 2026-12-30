@@ -219,7 +219,9 @@ the wax of this block come from the held item and from the old chest:
 - The stage is the lower of the two stages.
 - The block has wax only when both chests have wax.
 
-When the new chest does not join, its block is the block of the held item, and no neighbour changes.
+When the new chest does not join, its block is the block of the held item. The placement does not change
+a neighbour that does not join. A shape update of the placement can make a neighbour half without a
+partner a single chest (CHP-UPD-002).
 
 | Held item | Old chest | Both halves |
 |-----------|-----------|-------------|
