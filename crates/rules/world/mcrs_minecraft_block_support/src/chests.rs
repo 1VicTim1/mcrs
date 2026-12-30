@@ -185,14 +185,15 @@ impl Chests {
             .copied()
     }
 
-    pub(crate) fn can_join(&self, first: u16, second: u16) -> bool {
+    fn can_join(&self, first: u16, second: u16) -> bool {
         first == second || (self.copper(first).is_some() && self.copper(second).is_some())
     }
 
-    pub(crate) fn merged(&self, first: u16, second: u16) -> u16 {
-        let Some((a, b)) = self.copper(first).zip(self.copper(second)) else {
-            return first;
-        };
+    pub(crate) fn merged(&self, first: u16, second: u16) -> Option<u16> {
+        if first == second {
+            return Some(first);
+        }
+        let (a, b) = self.copper(first).zip(self.copper(second))?;
         let merged = Some(Copper {
             stage: a.stage.min(b.stage),
             waxed: a.waxed && b.waxed,
@@ -201,7 +202,6 @@ impl Chests {
             .iter()
             .position(|block| block.copper == merged)
             .and_then(|block| u16::try_from(block).ok())
-            .unwrap_or(first)
     }
 
     fn copper(&self, block: u16) -> Option<Copper> {

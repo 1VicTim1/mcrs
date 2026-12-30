@@ -360,7 +360,8 @@ fn join_chest(
     let mut single_at = |direction: Direction| -> Result<_, WriteRefusal> {
         let state = read(target + direction.normal())?;
         Ok(chests.row(state).filter(|other| {
-            other.chest.kind == ChestType::Single && chests.can_join(held.block, other.block)
+            other.chest.kind == ChestType::Single
+                && chests.merged(held.block, other.block).is_some()
         }))
     };
     let joined = if request.sneaking {
@@ -383,7 +384,7 @@ fn join_chest(
             })
     };
     Ok(joined.and_then(|(other, chest)| {
-        chests.state_in(held, chests.merged(held.block, other.block), chest)
+        chests.state_in(held, chests.merged(held.block, other.block)?, chest)
     }))
 }
 
