@@ -1,11 +1,10 @@
 use bevy_ecs::change_detection::DetectChangesMut;
-use bevy_ecs::query::{Has, QueryData};
+use bevy_ecs::query::{Has, QueryData, With};
 use bevy_ecs::system::Local;
 use bevy_ecs::system::Query;
 use bevy_ecs::system::Res;
 use bevy_ecs::system::ResMut;
 use mcrs_engine_tile_delta::EntityEvent;
-use mcrs_minecraft_engine_entity::Rotation;
 use mcrs_minecraft_engine_entity_motion::{Kinematics, KinematicsItem};
 use mcrs_minecraft_engine_entity_motion_state::Movers;
 use mcrs_minecraft_engine_entity_motion_state::StepOutcome;
@@ -17,7 +16,8 @@ use mcrs_minecraft_entity_kind::{
 };
 use mcrs_minecraft_entity_tick::TickOutcome;
 use mcrs_minecraft_entity_type_key::entity_type_keys::EntityType;
-use mcrs_minecraft_motion_state::BodyState;
+use mcrs_minecraft_motion_state::{BodyState, Rotation};
+use mcrs_minecraft_protocol_field::entity::MobLooks;
 use mcrs_minecraft_replication::MobReport;
 use mcrs_minecraft_replication::MobSignal;
 use mcrs_minecraft_replication::MobSpawn;
@@ -90,7 +90,6 @@ pub(crate) fn has_motion_work(
     !assigned.0.is_empty()
         || !news.spawned.is_empty()
         || !news.strikes.is_empty()
-        || !news.swings.is_empty()
         || !movers.entities().is_empty()
         || !departures.0.is_empty()
 }
@@ -99,7 +98,7 @@ pub(crate) fn publish_motion(
     mut entities: Entities,
     ids: Query<&MotionId>,
     kinds: Query<KindValues>,
-    mobs: Query<(&Mob, KindValues, &MotionId)>,
+    mobs: Query<(Option<&MobLooks>, KindValues, &MotionId), With<Mob>>,
     mut assigned: ResMut<Assigned>,
     mut news: ResMut<MobNews>,
     movers: Res<Movers>,
@@ -169,13 +168,6 @@ pub(crate) fn publish_motion(
         }
     }
     news.strikes.clear();
-    for swing in news.swings.drain(..) {
-        if let Ok((_, _, _, published)) = entities.get(swing.subject.entity)
-            && let Some(tile) = published.tile()
-        {
-            push_signal(&mut events, tile, swing.subject.id, swing.signal);
-        }
-    }
     let departures = &mut departures.0;
     departures.sort_unstable();
     for departure in departures.drain(..) {
@@ -204,6 +196,9 @@ fn publish_releases(
         let Ok(((key, ..), _, appearance, mut published)) = entities.get_mut(subject.entity) else {
             continue;
         };
+        if published.tile().is_some() {
+            continue;
+        }
         let Some(appearance) = appearance else {
             tracing::warn!(entity = ?subject.entity, "a moving entity has no appearance; it spawns for no viewer");
             continue;
@@ -238,17 +233,20 @@ fn publish_releases(
 
 fn publish_mob_spawns(
     news: &mut MobNews,
-    mobs: &Query<(&Mob, KindValues, &MotionId)>,
+    mobs: &Query<(Option<&MobLooks>, KindValues, &MotionId), With<Mob>>,
     mut entities: Entities<'_, '_>,
     events: &mut TileEvents,
 ) {
     for NewMob { entity, entries } in news.spawned.drain(..) {
-        let Ok((mob, kind, id)) = mobs.get(entity) else {
+        let Ok((looks, kind, id)) = mobs.get(entity) else {
             continue;
         };
         let Ok(((key, kinematics), _, _, mut published)) = entities.get_mut(entity) else {
             continue;
         };
+        if published.tile().is_some() {
+            continue;
+        }
         let state = kinematics.state();
         let tile = TileKey::at(state.position);
         published.set_if_neq(PublishedTile(Some(tile)));
@@ -260,7 +258,7 @@ fn publish_mob_spawns(
                 head_yaw(&kinematics),
                 &TickOutcome::default(),
             ),
-            SpawnLook::Mob(mob.looks.clone()),
+            SpawnLook::Mob(looks.cloned().unwrap_or_default()),
             entries,
         );
         events.push(

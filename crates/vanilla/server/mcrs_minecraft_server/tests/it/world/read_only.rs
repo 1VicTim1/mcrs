@@ -8,12 +8,13 @@ use bevy_ecs::query::With;
 use bevy_math::DVec3;
 use mcrs_minecraft_engine_bridge::{HostAnchorRef, SessionBundle};
 use mcrs_minecraft_engine_connection::ServerSideConnection;
-use mcrs_minecraft_engine_entity::{Player, Transform};
+use mcrs_minecraft_engine_entity::Player;
 use mcrs_minecraft_engine_server::WorldFolder;
 use mcrs_minecraft_engine_session::{Owner, PlayerSession, PlayerSessionCounter};
 use mcrs_minecraft_engine_shared::{DefaultGameMode, GameProfile, SavedSpawn};
 use mcrs_minecraft_engine_world::WorldPlacement;
 use mcrs_minecraft_game_mode::{GameMode, PlayerGameMode};
+use mcrs_minecraft_motion_state::Transform;
 use mcrs_minecraft_nbt::nbt_tag::NbtTag;
 use mcrs_minecraft_network::OutboundReceiver;
 use mcrs_minecraft_profile::ProfileProperties;
@@ -36,9 +37,9 @@ const IN_FILE: DVec3 = DVec3::new(2000.5, 90.0, 2000.5);
 const FAR: DVec3 = DVec3::new(-2000.5, 100.0, -2000.5);
 const NEAR_SPAWN: f64 = 32.0;
 
-type Folder = BTreeMap<PathBuf, (Option<Vec<u8>>, SystemTime)>;
+pub(crate) type Folder = BTreeMap<PathBuf, (Option<Vec<u8>>, SystemTime)>;
 
-fn folder(root: &Path) -> Folder {
+pub(crate) fn folder(root: &Path) -> Folder {
     let mut entries = Folder::new();
     let mut pending = vec![root.to_path_buf()];
     while let Some(path) = pending.pop() {
@@ -58,13 +59,13 @@ fn folder(root: &Path) -> Folder {
     entries
 }
 
-struct Joined {
+pub(crate) struct Joined {
     connection: Entity,
-    session: PlayerSession,
+    pub(crate) session: PlayerSession,
     _outgoing: OutboundReceiver,
 }
 
-fn player(app: &mut App, label: Entity, session: PlayerSession) -> Option<Entity> {
+pub(crate) fn player(app: &mut App, label: Entity, session: PlayerSession) -> Option<Entity> {
     let world = dimension_world(app, label);
     world
         .query_filtered::<(Entity, &Owner), With<Player>>()
@@ -73,7 +74,7 @@ fn player(app: &mut App, label: Entity, session: PlayerSession) -> Option<Entity
         .map(|(player, _)| player)
 }
 
-fn join(app: &mut App, label: Entity, profile: &GameProfile) -> Joined {
+pub(crate) fn join(app: &mut App, label: Entity, profile: &GameProfile) -> Joined {
     let host = app.world_mut();
     let session = host.resource_mut::<PlayerSessionCounter>().next(|_| false);
     let anchor = host

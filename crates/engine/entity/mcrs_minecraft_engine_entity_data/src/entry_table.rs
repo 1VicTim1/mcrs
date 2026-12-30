@@ -3,7 +3,7 @@ use bevy_ecs::query::{QueryBuilder, QueryData, QueryFilter};
 use bevy_ecs::resource::Resource;
 use bevy_ecs::world::{FilteredEntityRef, World};
 use mcrs_minecraft_entity_type_key::entity_type_keys::EntityType;
-use mcrs_minecraft_item_shape::NameLookup;
+use mcrs_minecraft_item_shape::{IdNames, NameIds};
 use mcrs_minecraft_numeric::{OnEqual, SortKey, SortedVec};
 use mcrs_minecraft_protocol_field::entity::{MetaDataValue, MetadataEntry};
 use mcrs_minecraft_replication::ReportedEntry;
@@ -154,7 +154,7 @@ impl EntryRow {
         )
     }
 
-    fn report<L: NameLookup>(
+    fn report<L: NameIds + IdNames>(
         &self,
         data: EntryData,
         names: &L,
@@ -218,6 +218,12 @@ impl KindRows {
     }
 }
 
+#[derive(Clone, Copy, Debug)]
+pub enum EntryKinds {
+    Every,
+    Only(EntityType),
+}
+
 #[derive(Resource, Debug, Default)]
 pub struct EntryTable {
     kinds: Vec<KindRows>,
@@ -262,15 +268,22 @@ impl EntryTable {
         }
     }
 
-    fn components(&self) -> impl Iterator<Item = ComponentId> {
-        self.kinds
+    fn components_of(&self, kinds: EntryKinds) -> impl Iterator<Item = ComponentId> {
+        let kinds = match kinds {
+            EntryKinds::Only(entity_type) => self
+                .kinds
+                .get(entity_type.id().index())
+                .map_or(&[][..], std::slice::from_ref),
+            EntryKinds::Every => &self.kinds,
+        };
+        kinds
             .iter()
             .flat_map(|kind| &kind.entries)
             .flat_map(EntryRow::components)
     }
 
     #[must_use]
-    pub fn spawn_entries<L: NameLookup>(
+    pub fn spawn_entries<L: NameIds + IdNames>(
         &self,
         entity_type: EntityType,
         entity: &FilteredEntityRef<'_, '_>,
@@ -282,7 +295,7 @@ impl EntryTable {
             .collect()
     }
 
-    pub fn held_entries<L: NameLookup>(
+    pub fn held_entries<L: NameIds + IdNames>(
         &self,
         entity_type: EntityType,
         entity: &FilteredEntityRef<'_, '_>,
@@ -308,7 +321,7 @@ impl EntryTable {
         Some(value.unwrap_or(0))
     }
 
-    pub fn changed_entries<L: NameLookup>(
+    pub fn changed_entries<L: NameIds + IdNames>(
         &self,
         entity_type: EntityType,
         entity: &FilteredEntityRef<'_, '_>,
@@ -340,16 +353,20 @@ impl EntryTable {
     }
 }
 
-pub fn read_entry_components<D: QueryData, F: QueryFilter>(builder: &mut QueryBuilder<'_, D, F>) {
-    let components: Vec<_> = builder
-        .world()
-        .get_resource::<EntryTable>()
-        .into_iter()
-        .flat_map(EntryTable::components)
-        .collect();
-    builder.optional(|builder| {
-        for component in components {
-            builder.ref_id(component);
-        }
-    });
+pub fn read_entries_of<D: QueryData, F: QueryFilter>(
+    kinds: EntryKinds,
+) -> impl FnOnce(&mut QueryBuilder<'_, D, F>) {
+    move |builder| {
+        let components: Vec<_> = builder
+            .world()
+            .get_resource::<EntryTable>()
+            .into_iter()
+            .flat_map(|table| table.components_of(kinds))
+            .collect();
+        builder.optional(|builder| {
+            for component in components {
+                builder.ref_id(component);
+            }
+        });
+    }
 }

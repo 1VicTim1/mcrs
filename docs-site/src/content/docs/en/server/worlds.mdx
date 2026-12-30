@@ -28,6 +28,7 @@ sources:
   - crates/engine/player/mcrs_minecraft_engine_player_flow/src/consume_inbound_player_spawn.rs
   - crates/vanilla/player/mcrs_minecraft_vanilla_respawn/src/prepare_joins.rs
   - crates/vanilla/player/mcrs_minecraft_vanilla_respawn/src/spawn_site.rs
+  - crates/vanilla/player/mcrs_minecraft_vanilla_respawn/src/first_spawn.rs
   - tests/it/shutdown.rs
   - assets/minecraft/version.json
   - crates/engine/host/mcrs_minecraft_engine_server/src/dimension_worlds_plugin.rs
@@ -136,6 +137,8 @@ The server binary applies `MCRS_DIFFICULTY` each time it starts, also to a saved
 
 ## Where a player joins
 
+The server chooses the world spawn once, at the first start of the world, before anyone can join. It takes the first block with a full top face in the 11 by 11 columns around a start column, which it tests from the middle outward. A world with no such block gets a spawn in the middle of the start column. The server writes the choice into `level.dat`, so later starts keep it.
+
 A player without a saved position is placed by the spawn rules. When the join needs a surface search in a generated world, it waits for heightmaps from every column in the search square before choosing the position.[^1106]
 
 The server finds the position and loads the columns around it while the client still shows "Joining world". The player enters when these columns are loaded and lit. `MCRS_JOIN_DISTANCE` sets how many columns on each side of the player the server waits for: the default `3` gives the 7 by 7 square of vanilla, and `0` waits for the column of the player only. An embedded server sets the same value through the `join_distance` field of `VanillaRespawnPlugin`.
@@ -151,7 +154,7 @@ By default an empty server holds no spawn columns, so the first player to join w
 | Player files | Saved. The server writes each player to `players/data/<uuid>.dat` in the world folder on disconnect, and an autosave writes them every 6000 ticks, which is vanilla's own interval |
 | A clean stop with players | <Status pr={624} state="works" />. On the first SIGINT or SIGTERM, or on the `stop` command, the server disconnects every player with the vanilla shutdown reason, saves them and exits. A second signal exits at once |
 | Chunks and block edits | Saved. The server writes each changed chunk back to its region file in the world folder, and an autosave does this every 6000 ticks |
-| A clean stop with the world | On the first SIGINT or SIGTERM the server also saves every loaded chunk and the world state files before it exits. If a save fails, the exit status shows an error |
+| A clean stop with the world | On the first SIGINT or SIGTERM the server also saves every loaded chunk and the world state files before it exits. If a save fails, the exit status shows an error. A player file that failed to save at any time of the run gives the error status too |
 | World state files | The server reads the spawn, the weather, the game rules, the world clocks and the world generation settings of the save at start, and writes them back on the autosave |
 | Damaged and unreadable regions | The server copies a region to `<save>/quarantine/` only when its bytes show damage: a chunk that does not decode, a chunk of another `DataVersion` or a damaged header entry. Then it generates the chunk again. A block entity that does not decode is not damage: the server logs a warning and keeps its data in the saved chunk. An I/O error, such as no free file descriptor, is not damage. The file stays as it is, the chunk and the eight around it stay empty for the players, and the server reads it again every 5 seconds while a player or a ticket needs it[^1460] |
 

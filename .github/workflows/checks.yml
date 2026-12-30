@@ -54,8 +54,8 @@ jobs:
 
       - name: install korsai
         env:
-          VERSION: 0.13.0
-          SHA256: bd7835952e27107e00d446c310126f3b04a7abcf5b4759bf5566f4867332be1e
+          VERSION: 0.25.1
+          SHA256: c2fdefcbeea179a9a9d3808a8c820b502026c876197edd976cc573c221eb40a5
         run: |
           name="korsai-${VERSION}-x86_64-unknown-linux-gnu"
           cd "${RUNNER_TEMP}"
@@ -81,7 +81,7 @@ jobs:
         run: |
           cargo run --locked -p mcrs_minecraft_keys_generator
           git add --intent-to-add .
-          git diff --exit-code
+          git diff HEAD --exit-code
 
       - name: run clippy on all targets
         run: cargo clippy --workspace --all-targets --features mcrs_minecraft_client/dev --locked -- -D warnings
@@ -96,6 +96,8 @@ jobs:
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: [self-hosted, mcrs]
     timeout-minutes: 45
+    env:
+      PROPTEST_RNG_SEED: 1
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:

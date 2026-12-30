@@ -8,23 +8,20 @@ use mcrs_minecraft_command_engine::CommandPlugin;
 use mcrs_minecraft_engine_bus::{GameTime, OutboundPlayerPacket, PacketPayload, PacketTarget};
 use mcrs_minecraft_engine_damage::{DamageSet, PendingHits};
 use mcrs_minecraft_engine_dimension::{AddDimensionPlugins, GameRules};
-use mcrs_minecraft_engine_entity::FallDistance;
-use mcrs_minecraft_engine_entity::{ChangeDimensionRequest, DimensionChangeCause, Transform};
 use mcrs_minecraft_engine_entity_motion::Kinematics;
 use mcrs_minecraft_engine_entity_motion_state::Movers;
 use mcrs_minecraft_engine_health::HitRecord;
 use mcrs_minecraft_engine_host::{BirthClockPlugin, WorldClockHostPlugin};
 use mcrs_minecraft_engine_mob_attributes::AttributeEdit;
-use mcrs_minecraft_engine_player_state::PlayerSprinting;
 use mcrs_minecraft_engine_player_state::player_network_id;
 use mcrs_minecraft_engine_registries::WorldClockPlugin;
 use mcrs_minecraft_engine_tick::BirthClock;
 use mcrs_minecraft_entity_attribute::InstanceEdit;
+use mcrs_minecraft_entity_value::PlayerSprinting;
 use mcrs_minecraft_environment::AdvanceTime;
 use mcrs_minecraft_game_mode::GameMode;
 use mcrs_minecraft_game_rule_key::game_rule_keys::GameRule;
-use mcrs_minecraft_motion_state::BodyState;
-use mcrs_minecraft_motion_state::OnGround;
+use mcrs_minecraft_motion_state::{BodyState, FallDistance, OnGround, Transform};
 use mcrs_minecraft_network::Instant;
 use mcrs_minecraft_protocol::uuid::Uuid;
 use mcrs_minecraft_protocol::{Bounded, VarInt};
@@ -193,12 +190,7 @@ impl Arena {
         let player = self.server.player_in(from, self.alice).unwrap();
         let world = self.server.world_in(from);
         let transform = *world.get::<Transform>(player).unwrap();
-        world.write_message(ChangeDimensionRequest {
-            player,
-            to: key.parse().unwrap(),
-            transform,
-            cause: DimensionChangeCause::Travel,
-        });
+        host_app::travel(world, player, key, transform);
         let _ = self.server.ticks_all(3);
         self.alice_player = self.server.player_in(to, self.alice).unwrap();
     }
@@ -608,7 +600,7 @@ fn the_server_accepts_or_refuses_an_attack() {
                         .world()
                         .get::<PlayerSprinting>(arena.alice_player)
                         .unwrap()
-                        .is_sprinting();
+                        .0;
                     assert!(!sprinting, "{}: the sprint ends", case.name);
                 }
             }

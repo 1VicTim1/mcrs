@@ -1,6 +1,6 @@
 use bevy_ecs::entity::Entity;
 use bevy_ecs::message::MessageWriter;
-use bevy_ecs::query::{QueryData, With, Without};
+use bevy_ecs::query::{QueryData, With};
 use bevy_ecs::system::{Commands, Populated, Res, ResMut};
 use mcrs_minecraft_attribute_key::attribute_keys::Attribute;
 use mcrs_minecraft_block::definition::Blocks;
@@ -9,8 +9,8 @@ use mcrs_minecraft_block_key::block_keys::Block;
 use mcrs_minecraft_damage::{Air, AirStep, Breath, DamageSource, Hit, Lungs};
 use mcrs_minecraft_engine_damage::{HitTarget, PendingHits};
 use mcrs_minecraft_engine_dimension::InDimension;
-use mcrs_minecraft_engine_entity::{Player, Transform};
-use mcrs_minecraft_engine_health::Dying;
+use mcrs_minecraft_engine_entity::Player;
+use mcrs_minecraft_engine_health::Health;
 use mcrs_minecraft_engine_mob_attributes::Attributes;
 use mcrs_minecraft_engine_player::PlayerSignal;
 use mcrs_minecraft_engine_player_state::PlayerShape;
@@ -19,6 +19,7 @@ use mcrs_minecraft_engine_tick::BirthClock;
 use mcrs_minecraft_entity_key::{EntityUuid, WriterKey};
 use mcrs_minecraft_game_mode::{Abilities, PlayerGameMode};
 use mcrs_minecraft_mob_effect::ActiveEffects;
+use mcrs_minecraft_motion_state::Transform;
 use mcrs_minecraft_replication::MobSignal;
 use mcrs_minecraft_volume::BlockVolume;
 use mcrs_voxel::BlockPos;
@@ -38,6 +39,7 @@ pub(crate) struct Breather {
     attributes: Option<&'static Attributes>,
     effects: Option<&'static ActiveEffects>,
     air: &'static Air,
+    health: Option<&'static Health>,
 }
 
 impl BreatherItem<'_, '_> {
@@ -63,7 +65,7 @@ impl BreatherItem<'_, '_> {
 }
 
 pub(crate) fn tick_player_air(
-    players: Populated<Breather, (With<Player>, Without<Dying>)>,
+    players: Populated<Breather, With<Player>>,
     world: WorldView,
     blocks: Res<Blocks>,
     clock: Res<BirthClock>,
@@ -73,6 +75,9 @@ pub(crate) fn tick_player_air(
     mut commands: Commands,
 ) {
     for player in &players {
+        if !player.health.is_none_or(Health::has_health) {
+            continue;
+        }
         let under_water = player.lungs(types.player_breathes_water).under_water();
         let breath = if under_water == Breath::Refill || !player.submerged(&blocks, &world) {
             Breath::Refill

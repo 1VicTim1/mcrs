@@ -1,4 +1,5 @@
 use crate::despawn_inbound_player::despawn_inbound_player;
+use crate::player_entries::PlayerEntries;
 use crate::pose_systems::PoseSystems;
 use crate::publish_player_data::{PublishPlayerEntries, ShownPose, publish_player_data};
 use crate::send_own_attributes::send_own_attributes;
@@ -8,22 +9,19 @@ use bevy_ecs::schedule::IntoScheduleConfigs;
 use bevy_ecs::schedule::SystemCondition;
 use bevy_ecs::schedule::SystemSet;
 use bevy_ecs::schedule::common_conditions::on_message;
-use bevy_ecs::system::{
-    Commands, Deferred, Local, ParamBuilder, QueryParamBuilder, Res, SystemParamBuilder,
-};
+use bevy_ecs::system::{Commands, Deferred, Local, ParamBuilder, Res, SystemParamBuilder};
 use bevy_ecs::world::CommandQueue;
 use mcrs_minecraft_engine_block_update::VoxelUpdateSet;
 use mcrs_minecraft_engine_column_streams::ColumnStreamPlugin;
 use mcrs_minecraft_engine_entity::Player;
 use mcrs_minecraft_engine_entity_data::{
     EntityDataAppExt, EntityDataPlugin, PlayerEntryChanges, player_entries_changed,
-    read_entry_components,
 };
 use mcrs_minecraft_engine_entity_motion_state::MotionPass;
 use mcrs_minecraft_engine_health::HealthSet;
 use mcrs_minecraft_engine_mob_attributes::AttributeChanged;
 use mcrs_minecraft_engine_player_flow::{
-    InboundPlayerDespawnSet, InboundPlayerSpawnSet, PlayerFlowPlugin,
+    InboundPlayerDespawnSet, InboundPlayerSpawnSet, PlayerFlowPlugin, PlayerOrderSet,
 };
 use mcrs_minecraft_engine_player_state::{
     AppearanceEntriesPlugin, ClientInfoPlugin, GameModePlugin, GameModeSendSet, LoadedClientPlugin,
@@ -92,12 +90,8 @@ impl Plugin for DimPlayerPlugin {
         app.add_systems(
             FixedUpdate,
             (
-                QueryParamBuilder::new(read_entry_components),
                 ParamBuilder,
-                ParamBuilder,
-                ParamBuilder,
-                ParamBuilder,
-                ParamBuilder,
+                PlayerEntries::builder(),
                 ParamBuilder,
                 ParamBuilder,
                 ParamBuilder,
@@ -114,7 +108,7 @@ impl Plugin for DimPlayerPlugin {
                 .run_if(on_message::<InboundPlayerPacket>)
                 .in_set(InboundDispatch)
                 .after(DimInboxDrain::After)
-                .after(PlayerMotionSet::OrderRequests),
+                .after(PlayerOrderSet),
         );
         app.add_systems(
             Update,

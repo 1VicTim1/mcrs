@@ -11,11 +11,12 @@ use mcrs_minecraft_chunk::{BlockLight, LightStorage, SkyLight};
 use mcrs_minecraft_engine_cells::DimensionExecutor;
 use mcrs_minecraft_engine_dimension::InDimension;
 use mcrs_minecraft_engine_edge::TileDeltaLog;
-use mcrs_minecraft_engine_entity::{Player, Transform};
+use mcrs_minecraft_engine_entity::Player;
 use mcrs_minecraft_engine_section::{BlockEntity, ColumnPosComponent, SectionIndex, SectionStage};
 use mcrs_minecraft_engine_session::{Owner, PlayerSession};
 use mcrs_minecraft_engine_world::WorldPlacement;
 use mcrs_minecraft_heightmap::{MotionHeightmap, SurfaceHeightmap};
+use mcrs_minecraft_motion_state::Transform;
 use mcrs_minecraft_random_tick::BlockUpdateFlags;
 use mcrs_voxel::{BlockPos, BlockStateId, SectionPos};
 
@@ -152,7 +153,7 @@ fn world_hash(world: &mut World, hashed: Hashed) -> u64 {
     let mut block_entities: Vec<_> = world.query::<&BlockEntity>().iter(world).collect();
     block_entities.sort_by_key(|block_entity| {
         let pos = block_entity.0.position();
-        (pos.x, pos.y, pos.z)
+        pos.map(|pos| (pos.x, pos.y, pos.z))
     });
     for block_entity in block_entities {
         hash_debug(&mut hasher, block_entity);

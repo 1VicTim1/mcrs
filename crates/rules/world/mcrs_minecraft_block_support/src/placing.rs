@@ -45,7 +45,6 @@ enum Facing {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Parts {
     Single,
-    Chest,
     Plant,
     Door,
     Bed,
@@ -53,9 +52,6 @@ enum Parts {
 
 impl Parts {
     fn of(entry: &BlockEntry, definitions: &BlockDefinitions) -> Option<Self> {
-        if has_value(entry, "type", "single") && has_value(entry, "type", "left") {
-            return Some(Self::Chest);
-        }
         if has_value(entry, "part", "head") {
             return Some(Self::Bed);
         }
@@ -83,11 +79,6 @@ impl Parts {
         };
         match self {
             Self::Single => placed.push(choice),
-            Self::Chest => {
-                for kind in ["single", "left", "right"] {
-                    placed.push(entry.with_text(choice, "type", kind)?);
-                }
-            }
             Self::Bed => pair(choice, "part", "foot", "head")?,
             Self::Plant => pair(choice, "half", "lower", "upper")?,
             Self::Door => {
@@ -279,19 +270,6 @@ impl BlockPlacing {
         let choice = dry + water * strides.water;
         let at = |offset| self.placed.get(row.first + offset).copied().ok_or(invalid);
         let (direction, width, hinge) = match row.parts {
-            Parts::Chest => {
-                let variants = |index: usize| -> Result<_, WriteRefusal> {
-                    let start = 3 * index;
-                    Ok([at(start)?, at(start + 1)?, at(start + 2)?])
-                };
-                return place_chest(
-                    request,
-                    target,
-                    variants(choice)?,
-                    [variants(dry)?, variants(dry + strides.water)?],
-                    read,
-                );
-            }
             Parts::Single => {
                 return Ok(Placement {
                     target,
@@ -370,47 +348,6 @@ pub fn replaceable_beside(definitions: &BlockDefinitions, state: BlockStateId) -
         replace_of(definitions, state),
         Spot::Adjacent,
     )
-}
-
-fn place_chest(
-    request: &PlaceRequest,
-    target: BlockPos,
-    [single, left, right]: [BlockStateId; 3],
-    neighbours: [[BlockStateId; 3]; 2],
-    mut read: impl FnMut(BlockPos) -> Result<BlockStateId, Unavailable>,
-) -> Result<Placement, WriteRefusal> {
-    let facing = horizontal_look(request).opposite();
-    let side = Rotation::Clockwise90.rotate(facing);
-    for (direction, state) in [(side, left), (side.opposite(), right)] {
-        let other = target + direction.normal();
-        if request.sneaking && request.clicked != other {
-            continue;
-        }
-        let neighbour = read(other)?;
-        for [alone, old_left, old_right] in neighbours {
-            if neighbour != alone {
-                continue;
-            }
-            let partner = if direction == side {
-                old_right
-            } else {
-                old_left
-            };
-            return Ok(Placement {
-                target,
-                state,
-                additional: Some(PlacedCell {
-                    pos: other,
-                    state: partner,
-                }),
-            });
-        }
-    }
-    Ok(Placement {
-        target,
-        state: single,
-        additional: None,
-    })
 }
 
 fn replaces(block: Option<Id<Block>>, replace: Replace, spot: Spot) -> bool {

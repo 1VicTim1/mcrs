@@ -18,7 +18,7 @@ use mcrs_minecraft_engine_entity::Player;
 use mcrs_minecraft_engine_health::Died;
 use mcrs_minecraft_engine_host::GamePauseHostPlugin;
 use mcrs_minecraft_engine_item::{HolderCommandsExt, ItemCommandsExt, StackCommandsExt};
-use mcrs_minecraft_engine_mob::{DeathLootTable, DeathTable, Mob};
+use mcrs_minecraft_engine_mob::Mob;
 use mcrs_minecraft_engine_slots::{InSlot, Slots};
 use mcrs_minecraft_engine_tick::PauseWish;
 use mcrs_minecraft_entity_key::EntityUuid;
@@ -31,11 +31,12 @@ use mcrs_minecraft_registries::CurrentRegistries;
 use mcrs_minecraft_resource::{ResourceLocation, rl};
 use mcrs_minecraft_server::{
     VanillaBlocksPlugin, VanillaEntityAttributesPlugin, VanillaEntityPhysicsPlugin,
-    VanillaItemEntityPlugin, VanillaMobLootPlugin,
+    VanillaFallingBlockPlugin, VanillaItemEntityPlugin, VanillaMobLootPlugin,
 };
 use mcrs_minecraft_vanilla_command::VanillaCommandsPlugin;
 use mcrs_minecraft_vanilla_command_set::VanillaCommands;
 use mcrs_minecraft_vanilla_mob_loot::MobDeathDrops;
+use mcrs_minecraft_vanilla_mob_loot::{DeathLootTable, DeathTable};
 use mcrs_minecraft_vanilla_server_state::ServerStateCommandsPlugin;
 
 use crate::command::commands::load_stone_column;
@@ -172,7 +173,7 @@ const CASES: [Case; 8] = [
 ];
 
 #[derive(Clone, Copy)]
-enum Observing {
+pub(crate) enum Observing {
     Nothing,
     Cancel,
     AddStone,
@@ -222,7 +223,7 @@ fn hold(drops: On<MobDeathDrops>, mut commands: Commands) {
     }
 }
 
-fn start(observing: Observing) -> (PlayServer, Entity) {
+pub(crate) fn start(observing: Observing) -> (PlayServer, Entity) {
     let mut app = host_app::make_host_app();
     app.insert_resource(test_item_table());
     app.add_plugins((
@@ -234,6 +235,7 @@ fn start(observing: Observing) -> (PlayServer, Entity) {
         VanillaEntityPhysicsPlugin,
         VanillaEntityAttributesPlugin,
         VanillaItemEntityPlugin,
+        VanillaFallingBlockPlugin,
         VanillaMobLootPlugin,
     ));
     app.add_dimension_plugin(observing);

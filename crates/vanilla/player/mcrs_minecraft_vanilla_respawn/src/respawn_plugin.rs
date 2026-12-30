@@ -1,19 +1,21 @@
-use bevy_app::{App, FixedUpdate, Plugin, Update};
+use bevy_app::{App, FixedPreUpdate, FixedUpdate, Plugin, Update};
 use bevy_ecs::schedule::common_conditions::{any_with_component, on_message};
 use bevy_ecs::schedule::{IntoScheduleConfigs, SystemCondition};
 use mcrs_minecraft_engine_block::{BlockSimulationSet, FallStartSet};
-use mcrs_minecraft_engine_channel::PrepareJoin;
+use mcrs_minecraft_engine_channel::{ChooseSpawn, PrepareJoin};
 use mcrs_minecraft_engine_column_lifecycle::ColumnTicketSet;
 use mcrs_minecraft_engine_damage::DamageSet;
 use mcrs_minecraft_engine_dimension::GameRules;
 use mcrs_minecraft_engine_health::RespawnRequest;
-use mcrs_minecraft_engine_player_flow::InboundPlayerSpawnSet;
-use mcrs_minecraft_engine_shared::InboundPlayerDespawn;
+use mcrs_minecraft_engine_player_flow::{EnterLevelSet, InboundPlayerSpawnSet};
+use mcrs_minecraft_engine_player_state::EnterLevel;
+use mcrs_minecraft_engine_shared::{DimInboxDrain, InboundPlayerDespawn};
 use mcrs_minecraft_engine_tick::TickSet;
 
+use crate::first_spawn::{FirstSpawnSearch, begin_first_spawn_search, search_first_spawn};
 use crate::pending_spawn_search::{
     PendingSpawnSearch, SearchedSpawn, cancel_spawn_search, finish_spawn_searches,
-    hold_searched_spawn,
+    hold_searched_spawn, search_for_arrivals,
 };
 use crate::prepare_joins::{
     JoinDistance, JoinPreparation, begin_preparations, cancel_preparations, keep_spawn_resident,
@@ -44,10 +46,29 @@ impl Plugin for RespawnPlugin {
         }
         app.insert_resource(JoinDistance(self.join_distance.min(MAX_JOIN_DISTANCE)))
             .add_message::<PrepareJoin>()
+            .add_message::<ChooseSpawn>()
             .add_message::<RespawnCommand>()
             .add_message::<RespawnRequest>()
             .add_observer(on_client_command)
             .add_observer(cancel_spawn_search)
+            .add_message::<EnterLevel>()
+            .add_systems(
+                FixedPreUpdate,
+                search_for_arrivals
+                    .run_if(on_message::<EnterLevel>)
+                    .in_set(DimInboxDrain::After)
+                    .after(InboundPlayerSpawnSet)
+                    .before(EnterLevelSet),
+            )
+            .add_systems(
+                Update,
+                (
+                    begin_first_spawn_search.run_if(on_message::<ChooseSpawn>),
+                    search_first_spawn.run_if(any_with_component::<FirstSpawnSearch>),
+                )
+                    .chain()
+                    .before(begin_preparations),
+            )
             .add_systems(
                 Update,
                 (
@@ -76,11 +97,11 @@ impl Plugin for RespawnPlugin {
                     finish_spawn_searches.run_if(any_with_component::<PendingSpawnSearch>),
                     request_respawns.run_if(on_message::<RespawnCommand>),
                 )
-                    .chain()
+                    .chain_ignore_deferred()
                     .in_set(TickSet::WorldWrite)
-                    .after(BlockSimulationSet)
-                    .before(FallStartSet)
-                    .before(DamageSet::Collect),
+                    .after_ignore_deferred(BlockSimulationSet)
+                    .before_ignore_deferred(FallStartSet)
+                    .before_ignore_deferred(DamageSet::Collect),
             );
     }
 }

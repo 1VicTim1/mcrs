@@ -91,7 +91,7 @@ functions no longer exist. The term "still body" now means a still entity.
 
 - `still_entity` of `mcrs_minecraft_engine_entity_motion` makes it: `Transform`, `BodyRotation`,
   `Contacts`, `EntityUuid` and `Still`.
-- A mob comes from `spawn_server_entity` of the same crate.
+- A mob comes from a bundle with `Mob`. See "A spawn is a bundle".
 - The replication gives a `MotionId` to each entity with `Appearance` and motion. It publishes the
   removal when `Contacts` is removed, for example by a despawn.
 - A plugin writes the motion components with a plain write. The teleport command writes them too.
@@ -177,11 +177,11 @@ converts them. The new crate also has the function that inserts the kind for an
 **The place.** `mcrs_minecraft_engine_entity_motion` gets one function, `still_body`. It returns a
 bundle of `Body`, `Orientation`, `EntityUuid` and the marker `Still`. The replication plugin makes
 `Appearance` with the look `Custom` a required component of `Still`. So each kind works as a still
-body, also `Pig`, and the caller does not write an `Appearance`. `MobSpawnRequest` stays the
-request for a mob that thinks and moves.
+body, also `Pig`, and the caller does not write an `Appearance`. The request for a mob that thinks
+and moves is superseded by the section "A spawn is a bundle".
 
 The bundle is complete before the first packet. Another plugin can observe the kind and despawn the
-entity there. The network id comes later in the tick, so no viewer sees the entity. This follows
+entity there. The spawn is published later in the tick, so no viewer sees the entity. This follows
 from the schedule and has not been run.
 
 A still body of a living kind, such as `Pig`, is a static NPC. It has `LivingKind` but no health,
@@ -249,7 +249,8 @@ bundle a second time. No system scans the population, and no component holds a c
   and index replaces the first one and logs a warning. A plugin adds its rows when it is built, before the first tick.
 
 **Players.** `publish_player_data` in the set `PublishPlayerEntries` reads the queue of the
-players. It runs only when the queue holds something or when a player enters a world.
+players. It runs only when the queue holds something or when a player enters a world. The query of
+a player system declares only the rows of its kind.
 
 - Each player with a change makes one `PlayerData::Reported` for the viewers and one packet for its
   own client. Both hold only the changed entries, in the order of the index.
@@ -286,8 +287,8 @@ codec does not see the table. The codec changes in three points:
   would start the last transition again (SED-DSP-004).
 
 `SpawnLook::Custom` loses its field `entries`, and `MobSpawn` gets a field with the entries. A
-system before `publish_motion` reads the components of each entity that got its network id in this
-tick, and `publish_motion` moves them into the spawn. An item stack needs the registries for its
+system before `publish_motion` reads the components of each entity whose spawn is published in
+this tick, and `publish_motion` moves them into the spawn. An item stack needs the registries for its
 conversion, so `ShownItem` holds the `WireStack`. `spawn_data_from(index)` names the row whose
 value is the field "data" of the spawn packet, and the item frames name the row of `Front`. Only a
 direction, a VarInt and a block state convert. Another value gives 0 and a warning at registration,
@@ -317,8 +318,9 @@ after a restart the plugin spawns it again. A plugin that needs the same UUID ea
 and passes it to `still_body`. In all other cases `EntityBirths` derives one. No variant of
 `BirthSource` fits a plugin, because the variant of a block gives the UUID of a falling block at
 that position in that tick. `BirthSource` gets the variant `Plugin`, which holds a 64-bit hash of
-the name of the plugin. All systems of a plugin share one `BirthSequences`, so that two births in
-one tick get two UUIDs.
+the name of the plugin. Each dimension world has one resource `BirthSequences`, and only
+`EntityBirths` numbers a birth with it. Thus two births of one source in one tick get two UUIDs,
+also when two systems name the source.
 
 ### 4. What the entity avoids, and how
 
@@ -348,8 +350,7 @@ These systems change so that a still body works in them:
 - `apply_body_requests` takes `NoGravity` and `Rest` as optional, and writes the rotation of a
   teleport into the `Orientation` of a still body, the yaw of the head included (SED-ARM-003). It
   ignores a velocity and an impulse for a still body, also the velocity of a teleport.
-- `MobSpawnRequest` accepts only a mob. An armor stand is a living entity and not a mob, so the
-  request refuses it.
+- Superseded: the request of a mob accepts only a mob. No request exists.
 
 A plugin then moves its entity through `BodyRequest`. The command `tp` moves only players today,
 and this RFD does not change that.
@@ -370,6 +371,40 @@ entity there. The client takes the length of a movement from the update interval
 follows CENTS-INTERP-005 for the new kinds: an interaction and an item frame move at once, and a
 display uses its entry 10. A display and an item frame are not targets of the crosshair. The pull
 request needs a run of the client.
+
+### A spawn is a bundle
+
+This section supersedes each spawn request of the engine and of the vanilla plugins. A request is
+a message, so its caller gets no `Entity` and cannot add a component. The caller of a bundle can:
+
+```rust
+commands.spawn((
+    Mob,
+    EntityType::Pig,
+    births.born(&source),
+    Transform::from_translation(position),
+    NoAi(true),
+));
+commands.spawn((
+    Falling { fall, start_age: 0 },
+    births.born(&source),
+    Transform::from_translation(position),
+));
+```
+
+- An item is a stack with a place: `commands.spawn_stack(stack)`, then `drop_at(position)`.
+- `#[require]` lists only what the entity cannot exist without.
+- A value that depends on the entity type comes from one observer: of `Mob` in
+  `mcrs_minecraft_engine_physics`, and of `Falling` in `mcrs_minecraft_vanilla_falling_block`. The
+  observer keeps each component that the caller gave. It runs in the same flush of the commands, so
+  no system sees an entity without its motion.
+- The caller inserts the marker together with its values or after them.
+- An optional value is a component that exists only on an entity that has it. An absent component is
+  the default. A component of a plugin that is absent has no effect.
+- `EntityIndex` of `mcrs_minecraft_engine_entity` tells which entity has a UUID. A caller that takes
+  a UUID from a user checks it there before the spawn.
+- The entities of one tick get their network ids in the order of the commands, not in the order of
+  their UUIDs. The order of the commands is deterministic too.
 
 ### The example
 

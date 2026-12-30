@@ -1,12 +1,14 @@
-use std::{mem, time::Instant};
+use std::{mem, ops::Range, time::Instant};
 
 use bevy_app::SubApp;
 use bevy_ecs::change_detection::DetectChangesMut;
 use bevy_ecs::component::ComponentId;
+use bevy_ecs::entity::Entity;
 use bevy_ecs::message::{Message, MessageCursor, Messages};
+use bevy_ecs::query::With;
 use bevy_ecs::resource::Resource;
 use bevy_ecs::schedule::{ScheduleLabel, SystemSet};
-use bevy_ecs::system::{Res, ResMut};
+use bevy_ecs::system::{Query, Res, ResMut};
 use bevy_ecs::world::{Mut, World};
 use mcrs_engine_cell::{SubAppWorld, Tick};
 use mcrs_minecraft_core::WorldDifficulty;
@@ -19,13 +21,14 @@ use mcrs_minecraft_environment::{AdvanceTime, WorldClocks};
 use mcrs_minecraft_profile_key::ServicesKeys;
 use mcrs_voxel::{ColumnPos, SectionPos};
 
+use crate::dimension_door::WorldSpawn;
 use crate::dimension_stats::{DimensionSample, Measure, take_sample};
 use crate::own_players::{OwnPlayers, OwnRow};
 use mcrs_minecraft_engine_access::{BanList, EditBans, EditWhitelist, Whitelist};
 use mcrs_minecraft_engine_bus::{ColumnRequest, EditClock, GameTime, WallClock};
 use mcrs_minecraft_engine_channel::{
-    ClientOutput, CommandHandoff, CommandWaits, DimMail, ForeignPlayers, JoinPrepared, PrepareJoin,
-    RosterRow, ShutdownRequest, ToDim,
+    ChooseSpawn, ClientOutput, CommandHandoff, CommandWaits, DimMail, ForeignPlayers, JoinPrepared,
+    PrepareJoin, RosterRow, ShutdownRequest, SpawnChosen, ToDim,
 };
 use mcrs_minecraft_engine_column_streams::ColumnRequests;
 use mcrs_minecraft_engine_columns::{
@@ -34,12 +37,14 @@ use mcrs_minecraft_engine_columns::{
 };
 use mcrs_minecraft_engine_dimension::GameRules;
 use mcrs_minecraft_engine_dimension::{DimensionLabel, RunningDimensions};
+use mcrs_minecraft_engine_dimensions::{DimensionAnswer, DimensionOrder, DimensionOrders};
 use mcrs_minecraft_engine_player_flow::OrderedPlayer;
 use mcrs_minecraft_engine_player_flow::PlayerSaveQueue;
 use mcrs_minecraft_engine_player_flow::{Departure, PlayerTransfer};
+use mcrs_minecraft_engine_player_state::{Arrival, DepartureRequest, DepartureRequests};
 use mcrs_minecraft_engine_shared::{
     EditOps, InboundPlayerDespawn, InboundPlayerPacket, InboundPlayerSpawn, OpList,
-    OutboundPlayerLeft, OutboundPlayerReleased, ServerEdit, TileEvents, Weather,
+    OutboundPlayerLeft, OutboundPlayerReleased, SavedSpawn, ServerEdit, TileEvents, Weather,
 };
 use mcrs_minecraft_engine_tick::{BirthClock, GamePause, TickState, TickTiming};
 
@@ -71,6 +76,7 @@ pub struct DimInput {
     pub(crate) tick_state: Option<TickState>,
     pub(crate) tick_timing: Option<TickTiming>,
     pub(crate) dimensions: Option<RunningDimensions>,
+    pub(crate) saved_spawn: Option<SavedSpawn>,
     pub(crate) services_keys: Option<ServicesKeys>,
     pub(crate) players: Option<Vec<RosterRow>>,
     pub(crate) control: Vec<ToDim>,
@@ -78,6 +84,9 @@ pub struct DimInput {
     pub(crate) column_requests: Vec<ColumnRequest>,
     pub(crate) store_answers: Vec<ColumnStoreOutput>,
     pub(crate) generated_answers: Vec<GenerationAnswer>,
+    pub(crate) dimension_answers: Vec<DimensionAnswer>,
+    pub(crate) choose_spawn: Option<ChooseSpawn>,
+    pub(crate) evict_to: Option<WorldSpawn>,
     pub(crate) measure: Measure,
 }
 
@@ -88,6 +97,7 @@ pub struct DimOutput {
     pub(crate) traces: Vec<TraceEvent>,
     pub(crate) departures: Vec<Departure>,
     pub(crate) prepared: Vec<JoinPrepared>,
+    pub(crate) spawn_chosen: Vec<SpawnChosen>,
     pub(crate) wants_players: bool,
     pub(crate) roster: Vec<OwnRow>,
     pub(crate) clock_edits: Vec<EditClock>,
@@ -96,11 +106,14 @@ pub struct DimOutput {
     pub(crate) ops_edits: Vec<EditOps>,
     pub(crate) server_edits: Vec<ServerEdit>,
     pub(crate) shutdown_requests: Vec<ShutdownRequest>,
+    pub(crate) dimension_orders: Vec<DimensionOrder>,
     pub(crate) store_inputs: Vec<ColumnStoreInput>,
     pub(crate) generation_asks: Vec<ColumnWant>,
     pub(crate) load_centres: Option<Vec<ColumnPos>>,
     pub(crate) coverage: Vec<ColumnCoverage>,
-    pub(crate) player_save_failed: bool,
+    pub(crate) player_save: Range<u64>,
+    pub(crate) oldest_player_write: Option<u64>,
+    pub(crate) failed_player_writes: Vec<u64>,
     pub(crate) sample: Option<DimensionSample>,
 }
 
@@ -109,13 +122,14 @@ impl DimOutput {
         self.client.append(other.client);
         self.departures.extend(other.departures);
         self.prepared.extend(other.prepared);
+        self.spawn_chosen.extend(other.spawn_chosen);
         self.clock_edits.extend(other.clock_edits);
         self.whitelist_edits.extend(other.whitelist_edits);
         self.ban_edits.extend(other.ban_edits);
         self.ops_edits.extend(other.ops_edits);
         self.server_edits.extend(other.server_edits);
         self.shutdown_requests.extend(other.shutdown_requests);
-        self.player_save_failed |= other.player_save_failed;
+        self.dimension_orders.extend(other.dimension_orders);
     }
 }
 
@@ -158,6 +172,9 @@ fn is_idle(world: &mut World) -> bool {
     world
         .get_resource::<DimInbox>()
         .is_none_or(DimInbox::is_empty)
+        && world
+            .get_resource::<Messages<ChooseSpawn>>()
+            .is_none_or(Messages::is_empty)
         && world
             .get_resource::<ColumnRequests>()
             .is_none_or(|requests| requests.0.is_empty())
@@ -247,6 +264,9 @@ fn apply_input(world: &mut World, _tick: Tick, input: DimInput) {
     if let Some(dimensions) = input.dimensions {
         world.insert_resource(dimensions);
     }
+    if let Some(saved_spawn) = input.saved_spawn {
+        world.insert_resource(saved_spawn);
+    }
     if let Some(services_keys) = input.services_keys {
         world.insert_resource(services_keys);
     }
@@ -274,6 +294,41 @@ fn apply_input(world: &mut World, _tick: Tick, input: DimInput) {
     {
         store.receive_generated(input.generated_answers);
     }
+    for answer in input.dimension_answers {
+        answer.deliver(world);
+    }
+    if let Some(ask) = input.choose_spawn {
+        ask_first_spawn(world, ask);
+    }
+    if let Some(spawn) = input.evict_to {
+        world.insert_resource(spawn);
+    }
+}
+
+pub(crate) fn evict_players(
+    spawn: Res<WorldSpawn>,
+    players: Query<Entity, With<Player>>,
+    mut departures: ResMut<DepartureRequests>,
+) {
+    for player in &players {
+        if departures.destination(player).is_none() {
+            departures.order(DepartureRequest {
+                player,
+                to: spawn.dimension.clone(),
+                arrival: Arrival::at_world_spawn(spawn.transform),
+            });
+        }
+    }
+}
+
+fn ask_first_spawn(world: &mut World, ask: ChooseSpawn) {
+    if let Some(mut asks) = world.get_resource_mut::<Messages<ChooseSpawn>>() {
+        asks.write(ask);
+        return;
+    }
+    let [x, y, z] = ask.fallback.to_array();
+    tracing::warn!("no plugin searches for the world spawn, so it is {x} {y} {z}");
+    world.write_message(SpawnChosen { pos: ask.fallback });
 }
 
 fn queue<T>(held: &mut Vec<T>, arrived: Vec<T>) {
@@ -290,8 +345,10 @@ fn take_output(world: &mut World, ran_since: Option<Instant>) -> DimOutput {
         ..DimOutput::default()
     };
     world.remove_resource::<mcrs_minecraft_engine_columns::SaveRequest>();
+    world.remove_resource::<WorldSpawn>();
     mcrs_minecraft_engine_player_flow::depart_players(world, &mut output.departures);
     drain_into(world, &mut output.prepared);
+    drain_into(world, &mut output.spawn_chosen);
     drain_into(world, &mut output.client.packets);
     if let Some(mut left) = world.get_resource_mut::<Messages<OutboundPlayerLeft>>() {
         output
@@ -307,9 +364,11 @@ fn take_output(world: &mut World, ran_since: Option<Instant>) -> DimOutput {
     }
     drain_into(world, &mut output.client.tab.players);
     drain_into(world, &mut output.client.tab.nodes);
-    output.player_save_failed = world
-        .get_resource_mut::<PlayerSaveQueue>()
-        .is_some_and(|mut queue| queue.take_failed());
+    if let Some(mut queue) = world.get_resource_mut::<PlayerSaveQueue>() {
+        output.player_save = queue.requested();
+        output.oldest_player_write = queue.oldest();
+        output.failed_player_writes = queue.take_failed();
+    }
     if let Some(log) = world.get_resource::<ColumnTraceLog>() {
         output.traces.extend(log.drain());
     }
@@ -336,6 +395,9 @@ fn take_output(world: &mut World, ran_since: Option<Instant>) -> DimOutput {
         output.ops_edits = mem::take(&mut mail.ops_edits);
         output.server_edits = mem::take(&mut mail.server_edits);
         output.client.handoffs = mem::take(&mut mail.handoffs);
+    }
+    if let Some(mut orders) = world.get_resource_mut::<DimensionOrders>() {
+        output.dimension_orders = std::mem::take(&mut orders.0);
     }
     drain_into(world, &mut output.shutdown_requests);
     drain_into(world, &mut output.client.views);
@@ -466,6 +528,7 @@ pub(crate) mod tests {
             tick_state: None,
             tick_timing: None,
             dimensions: None,
+            saved_spawn: None,
             services_keys: None,
             players: None,
             control: Vec::new(),
@@ -473,6 +536,9 @@ pub(crate) mod tests {
             column_requests: Vec::new(),
             store_answers: Vec::new(),
             generated_answers: Vec::new(),
+            dimension_answers: Vec::new(),
+            choose_spawn: None,
+            evict_to: None,
             measure: Measure::Nothing,
         }
     }

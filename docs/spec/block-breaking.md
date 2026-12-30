@@ -83,7 +83,7 @@ Actions 4 to 9 do not act on a block. The actions are 0 start_destroy_block, 1 c
 actions 6 to 8. This document does not state the actions 4 to 9 otherwise.
 
 **BRK-REQ-003** (`source_suggested`, wire). An action of 10 closes the connection, because the
-packet does not decode. The block does not change.
+packet does not decode (`compression.md`, FRAME-009). The block does not change.
 
 **BRK-REQ-004** (`black_box_confirmed`, semantic). The face has no effect on a break. The values 0, 1,
 2, 5 and 9 all break the block.
@@ -306,7 +306,8 @@ all of these conditions are true:
 In other cases, the break removes only the head. See experiment E64.
 
 **BRK-PRT-006** (`black_box_confirmed`, semantic). A break of one half of a double chest changes the
-other half to a single chest. Both changes reach the breaker in one block update of the section.
+other half to a single chest (`chest-pairs.md`, CHP-UPD-002). Both changes reach the breaker in one
+block update of the section.
 
 ## 5. Drops
 

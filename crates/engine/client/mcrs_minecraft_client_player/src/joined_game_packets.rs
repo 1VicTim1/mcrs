@@ -102,7 +102,6 @@ mod tests {
     use mcrs_minecraft_block::definition::Blocks;
     use mcrs_minecraft_client_session::{EntityDataPlugin, JoinedGame};
     use mcrs_minecraft_engine_health::HealthRequest;
-    use mcrs_minecraft_entity_visual::SyncedData;
     use mcrs_minecraft_protocol::Packet;
     use mcrs_minecraft_protocol_clientbound::clientbound::ClientboundSetEntityData;
     use mcrs_minecraft_registries::CurrentRegistries;
@@ -273,8 +272,8 @@ mod tests {
             .spawn((
                 LocalPlayer,
                 health_packets::HealthPackets::default(),
-                LocalMotion::spawned(GameMode::Survival, DVec3::ZERO),
-                SyncedData::default(),
+                LocalMotion::spawned(GameMode::Survival),
+                Pose::default(),
             ))
             .id();
 
@@ -298,10 +297,7 @@ mod tests {
 
         assert!(client.dropped());
         let world = client.app.world();
-        assert_eq!(
-            world.get::<SyncedData>(player),
-            Some(&SyncedData::default())
-        );
+        assert_eq!(world.get::<Pose>(player), Some(&Pose::Standing));
         assert!(world.resource::<Messages<HealthRequest>>().is_empty());
     }
 }
