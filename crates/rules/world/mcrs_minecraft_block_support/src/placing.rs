@@ -358,7 +358,7 @@ fn join_chest(
     mut read: impl FnMut(BlockPos) -> Result<BlockStateId, Unavailable>,
 ) -> Result<Option<BlockStateId>, WriteRefusal> {
     let mut single_at = |direction: Direction| -> Result<_, WriteRefusal> {
-        let state = read(target + direction.normal()).map_err(|_| WriteRefusal::Unloaded)?;
+        let state = read(target + direction.normal())?;
         Ok(chests.row(state).filter(|other| {
             other.chest.kind == ChestType::Single && chests.can_join(held.block, other.block)
         }))
