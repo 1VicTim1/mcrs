@@ -1514,6 +1514,41 @@ fn loot_src_006_a_peony_broken_at_either_part_drops_one_peony() {
     }
 }
 
+fn loot_src_006_breaking_either_part_of_a_door_or_bed_drops_one_item() {
+    for (name, item, property, first, second, offset) in [
+        (
+            "minecraft:oak_door",
+            Item::OakDoor,
+            "half",
+            "lower",
+            "upper",
+            IVec3::Y,
+        ),
+        (
+            "minecraft:red_bed",
+            Item::RedBed,
+            "part",
+            "foot",
+            "head",
+            IVec3::Z,
+        ),
+    ] {
+        for hit in [NEAR, NEAR + offset] {
+            let mut server = looting_server();
+            let part = |server: &mut PlayServer, value| {
+                part_state(server, name, &[(property, value), ("facing", "south")])
+            };
+            let main = part(&mut server, first);
+            let other = part(&mut server, second);
+            let breaker = digger_at(&mut server, main, NEAR);
+            place(&mut server, &breaker, NEAR + offset, other);
+            dig_to(&mut server, &breaker, hit, 90);
+            send(&mut server, &breaker, &finish_action(hit));
+            assert_eq!(item_entities(&mut server), one(item), "{name} {hit:?}");
+        }
+    }
+}
+
 fn brk_prt_003_a_creative_break_of_the_upper_part_of_a_peony_drops_nothing() {
     let mut server = looting_server();
     let lower = part_state(&mut server, "minecraft:peony", &[("half", "lower")]);
@@ -1926,6 +1961,10 @@ fn break_drops() {
     run_case(
         &mut failed,
         loot_src_006_a_peony_broken_at_either_part_drops_one_peony,
+    );
+    run_case(
+        &mut failed,
+        loot_src_006_breaking_either_part_of_a_door_or_bed_drops_one_item,
     );
     run_case(
         &mut failed,
