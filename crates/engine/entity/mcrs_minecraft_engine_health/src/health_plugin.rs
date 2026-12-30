@@ -109,11 +109,9 @@ impl Plugin for HealthPlugin {
         app.configure_sets(
             FixedUpdate,
             (
-                HealthSet::PacketRequests.after(TickSet::ClientInput),
-                HealthSet::Count.before(MotionPass),
-            )
-                .chain()
-                .before(TickSet::Simulate),
+                HealthSet::PacketRequests.in_set(TickSet::ClientInput),
+                HealthSet::Count.in_set(TickSet::Decide),
+            ),
         );
         app.configure_sets(
             FixedUpdate,
@@ -123,7 +121,7 @@ impl Plugin for HealthPlugin {
                 .after(MotionPass),
         );
         app.configure_sets(FixedUpdate, HealthSet::Clamp.in_set(TickSet::Project));
-        app.configure_sets(CommandSettle, HealthSet::Clamp.after(SettleSet::Effects));
+        app.configure_sets(CommandSettle, HealthSet::Clamp.after(SettleSet::Player));
         app.add_systems(
             FixedUpdate,
             (

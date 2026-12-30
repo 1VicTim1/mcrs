@@ -1,22 +1,30 @@
 use std::path::Path;
 
-use bevy_app::{App, Last};
+use bevy_app::{App, FixedUpdate, Last, Plugin};
 use bevy_ecs::bundle::Bundle;
 use bevy_ecs::entity::Entity;
-use bevy_ecs::message::{MessageReader, Messages};
+use bevy_ecs::message::{MessageReader, MessageWriter, Messages};
+use bevy_ecs::observer::On;
 use bevy_ecs::resource::Resource;
-use bevy_ecs::system::ResMut;
+use bevy_ecs::schedule::IntoScheduleConfigs;
+use bevy_ecs::system::{Commands, Query, Res, ResMut, SystemParam};
 use bevy_math::DVec3;
 use mcrs_minecraft_command_engine::CommandPlugin;
 use mcrs_minecraft_core::{Difficulty, Direction, Look};
-use mcrs_minecraft_damage::Air;
+use mcrs_minecraft_damage::{Air, DamageSource, HealthState, Hit, HurtBy};
 use mcrs_minecraft_engine_bus::{BlockActionAck, OutboundPlayerPacket, PacketPayload};
 use mcrs_minecraft_engine_channel::{JoinPose, JoinPrepared};
-use mcrs_minecraft_engine_dimension::GameRules;
+use mcrs_minecraft_engine_damage::{DamageSet, HitTarget, PendingHits, damage_type_id};
+use mcrs_minecraft_engine_dimension::{AddDimensionPlugins, GameRules};
 use mcrs_minecraft_engine_entity::{
     ChangeDimensionRequest, DimensionChangeCause, FallDistance, Transform,
 };
-use mcrs_minecraft_engine_health::RespawnRequest;
+use mcrs_minecraft_engine_health::{
+    Died, HealthRequest, HealthSnapshot, HealthWriter, RespawnRequest, Revived,
+};
+use mcrs_minecraft_engine_mob_effect::{
+    EffectAction, EffectEdit, EffectEditReview, MobEffectPlugin,
+};
 use mcrs_minecraft_engine_player_state::{
     FireTicks, FrozenTicks, PlayerFileState, PlayerFood, PlayerSprinting, PortalCooldown, ShiftKey,
     UnloadedClient, player_network_id,
@@ -25,8 +33,12 @@ use mcrs_minecraft_engine_shared::{
     PersistedRegistry, PersistedSnapshot, PlayerFlying, SavedSpawn,
 };
 use mcrs_minecraft_engine_tick::TickPace;
+use mcrs_minecraft_entity_data_key::damage_type_keys::GENERIC;
+use mcrs_minecraft_entity_key::{EntityUuid, WriterKey};
 use mcrs_minecraft_game_mode::{AbilitySpeeds, GameMode, PlayerGameMode};
 use mcrs_minecraft_game_rule_key::game_rule_keys::GameRule;
+use mcrs_minecraft_mob_effect::{ActiveEffects, Effect, EffectDuration, EffectFlags};
+use mcrs_minecraft_mob_effect_key::mob_effect_keys::MobEffect;
 use mcrs_minecraft_protocol::uuid::Uuid;
 use mcrs_minecraft_protocol::{Bounded, VarInt};
 use mcrs_minecraft_protocol_clientbound::clientbound::ClientboundChangeDifficulty;
@@ -37,6 +49,7 @@ use mcrs_minecraft_protocol_serverbound::serverbound::{
     ServerboundChatCommand, ServerboundClientCommand, ServerboundMovePlayerPos,
     ServerboundPlayerCommand, ServerboundPlayerInput, ServerboundUseItemOn,
 };
+use mcrs_minecraft_registries::CurrentRegistries;
 use mcrs_minecraft_save::{PlayerDat, RespawnData};
 use mcrs_minecraft_server::{VanillaEntityAttributesPlugin, VanillaEntityPhysicsPlugin};
 use mcrs_minecraft_vanilla_command::VanillaCommandsPlugin;
@@ -199,8 +212,12 @@ fn respawn_app_on(mut app: App) -> App {
 }
 
 fn overworld_and_end() -> PlayServer {
+    overworld_and_end_on(respawn_app())
+}
+
+fn overworld_and_end_on(app: App) -> PlayServer {
     let mut server = PlayServer::start_in(
-        respawn_app(),
+        app,
         &[
             ("minecraft:overworld", "minecraft:overworld"),
             ("minecraft:the_end", "minecraft:the_end"),
@@ -449,6 +466,220 @@ fn pld_rst_002_a_respawn_gives_the_start_values_of_a_new_player() {
             OneLife::default(),
             "{died_in}"
         );
+    }
+}
+
+#[derive(Resource)]
+struct RespawnsIn(Entity);
+
+#[derive(Resource, Default)]
+struct Reviews {
+    refused: Option<MobEffect>,
+    seen: Vec<MobEffect>,
+}
+
+#[derive(Clone)]
+struct EditsOfTwoLivesPlugin;
+
+impl Plugin for EditsOfTwoLivesPlugin {
+    fn build(&self, app: &mut App) {
+        app.init_resource::<Reviews>()
+            .add_observer(review_edit)
+            .add_observer(start_new_life)
+            .add_systems(
+                FixedUpdate,
+                end_old_life_and_respawn.in_set(DamageSet::Report),
+            );
+    }
+}
+
+fn review_edit(mut review: On<EffectEditReview>, mut reviews: ResMut<Reviews>) {
+    if let EffectAction::Add(effect) = &review.action {
+        let kind = effect.kind;
+        reviews.seen.push(kind);
+        review.cancelled = reviews.refused == Some(kind);
+    }
+}
+
+#[derive(SystemParam)]
+struct LifeWriter<'w, 's> {
+    registries: Res<'w, CurrentRegistries>,
+    keys: Query<'w, 's, &'static EntityUuid>,
+    health: MessageWriter<'w, HealthRequest>,
+    hits: ResMut<'w, PendingHits>,
+    commands: Commands<'w, 's>,
+}
+
+impl LifeWriter<'_, '_> {
+    fn write(&mut self, player: Entity, kinds: &[MobEffect], absorption: f32, hit: f32, air: Air) {
+        for &kind in kinds {
+            self.commands.queue(EffectEdit {
+                target: player,
+                action: EffectAction::Add(Effect::new(
+                    kind,
+                    0,
+                    EffectDuration::Infinite,
+                    EffectFlags::default(),
+                )),
+            });
+        }
+        self.commands.entity(player).insert(air);
+        self.health
+            .write(HealthRequest::set_absorption(player, absorption));
+        self.hits.push(
+            HitTarget {
+                entity: player,
+                key: *self.keys.get(player).unwrap(),
+                position: DVec3::ZERO,
+            },
+            WriterKey::Command { sequence: 0 },
+            Hit::new(
+                hit,
+                DamageSource::of(damage_type_id(&self.registries, GENERIC).unwrap()),
+            ),
+            None,
+        );
+    }
+}
+
+fn end_old_life_and_respawn(
+    mut deaths: MessageReader<Died>,
+    respawns_in: Res<RespawnsIn>,
+    mut requests: MessageWriter<RespawnRequest>,
+    mut life: LifeWriter,
+) {
+    for death in deaths.read() {
+        life.write(death.target, &[MobEffect::Haste], 4.0, 9.0, Air::new(40));
+        life.health.write(HealthRequest::set(death.target, 1.0));
+        requests.write(RespawnRequest {
+            player: death.target,
+            dimension: respawns_in.0,
+            transform: Transform::default(),
+        });
+    }
+}
+
+fn start_new_life(revived: On<Revived>, mut life: LifeWriter, mut healths: HealthWriter) {
+    let start = healths.get(revived.player).unwrap();
+    healths.set(
+        revived.player,
+        &HealthSnapshot {
+            health: HealthState::new(start.health.health - 8.0),
+            ..start
+        },
+    );
+    life.write(
+        revived.player,
+        &[MobEffect::NightVision, MobEffect::Speed],
+        2.0,
+        5.0,
+        Air::new(200),
+    );
+}
+
+#[derive(Debug, PartialEq)]
+struct NewLife {
+    effects: Vec<MobEffect>,
+    health: f32,
+    absorption: f32,
+    air: Air,
+    hurt_by: Option<HurtBy>,
+}
+
+struct LifeCase {
+    died_in: &'static str,
+    refused: Option<MobEffect>,
+    expected: NewLife,
+}
+
+#[test]
+fn a_write_reaches_only_the_life_that_it_was_made_for() {
+    let struck = |effects| NewLife {
+        effects,
+        health: 9.0,
+        absorption: 0.0,
+        air: Air::new(200),
+        hurt_by: None,
+    };
+    for case in [
+        LifeCase {
+            died_in: "minecraft:overworld",
+            refused: None,
+            expected: struck(vec![MobEffect::Speed, MobEffect::NightVision]),
+        },
+        LifeCase {
+            died_in: "minecraft:overworld",
+            refused: Some(MobEffect::Speed),
+            expected: struck(vec![MobEffect::NightVision]),
+        },
+        LifeCase {
+            died_in: "minecraft:the_end",
+            refused: None,
+            expected: NewLife {
+                health: 12.0,
+                absorption: 2.0,
+                ..struck(vec![MobEffect::Speed, MobEffect::NightVision])
+            },
+        },
+    ] {
+        let mut app = respawn_app();
+        app.add_dimension_plugin(MobEffectPlugin);
+        app.add_dimension_plugin(EditsOfTwoLivesPlugin);
+        let mut server = overworld_and_end_on(app);
+        load_stone_column(&mut server);
+        let overworld = server.dim;
+        let dim = host_app::label_of(&server.app, case.died_in);
+        for world in [
+            overworld,
+            host_app::label_of(&server.app, "minecraft:the_end"),
+        ] {
+            server
+                .world_in(world)
+                .insert_resource(RespawnsIn(overworld));
+        }
+        server.world_in(dim).resource_mut::<Reviews>().refused = case.refused;
+        let (anchor, _) = server.join_in(dim, PLAYER, "player");
+        let _ = server.ticks_all(2);
+        let player = server.player_in(dim, anchor).unwrap();
+        server.world_in(dim).entity_mut(player).insert((
+            PlayerGameMode(GameMode::Survival),
+            HurtBy {
+                attacker: EntityUuid(PLAYER),
+                tick: u64::MAX,
+            },
+        ));
+        server.queue(
+            anchor,
+            &ServerboundChatCommand {
+                command: Bounded("kill @s"),
+            },
+        );
+        let _ = server.ticks_all(6);
+
+        let seen = &server.world_in(dim).resource::<Reviews>().seen;
+        assert_eq!(
+            *seen,
+            [MobEffect::Haste, MobEffect::NightVision, MobEffect::Speed],
+            "{} {:?}: one edit gives one review",
+            case.died_in,
+            case.refused
+        );
+        let player = server.player(anchor);
+        let world = server.world();
+        let state = host_app::health_view(world, player).unwrap().health;
+        let life = NewLife {
+            effects: world
+                .get::<ActiveEffects>(player)
+                .into_iter()
+                .flat_map(ActiveEffects::iter)
+                .map(|effect| effect.kind)
+                .collect(),
+            health: state.health,
+            absorption: state.absorption,
+            air: *world.get(player).unwrap(),
+            hurt_by: world.get(player).copied(),
+        };
+        assert_eq!(life, case.expected, "{} {:?}", case.died_in, case.refused);
     }
 }
 
