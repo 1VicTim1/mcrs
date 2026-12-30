@@ -128,7 +128,7 @@ fn ccs_mnu_001_002_two_viewers_share_both_chest_holders_but_not_player_slots() {
     let left = world.spawn(Slots::new(27)).id();
     for _ in 0..2 {
         let viewer = world.spawn(Slots::new(36)).id();
-        let layout = MenuLayout::of(MenuLayout::DOUBLE_CHEST_KIND).unwrap();
+        let layout = MenuLayout::double_chest();
         let parts = MenuParts::new([right, viewer, left]).unwrap();
         world
             .commands()

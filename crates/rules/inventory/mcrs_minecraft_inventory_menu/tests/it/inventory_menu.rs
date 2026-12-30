@@ -289,7 +289,7 @@ fn ccs_mnu_001_002_generic_menus_hold_the_container_then_the_player_inventory() 
 #[test]
 fn ccs_mnu_001_002_double_chest_addresses_two_independent_holders() {
     let generic = MenuLayout::of(MenuType::Generic9x6).unwrap();
-    let layout = generic.clone().with_chest_halves();
+    let layout = MenuLayout::double_chest();
     assert_eq!(layout.kind(), Some(MenuType::Generic9x6));
     assert_eq!(layout.len(), 90);
     assert_eq!([0, 1, 2].map(|part| layout.part_len(part)), [27, 36, 27]);

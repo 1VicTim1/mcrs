@@ -2,7 +2,6 @@ use bevy_ecs::entity::Entity;
 use bevy_ecs::system::EntityCommands;
 use bevy_ecs::world::EntityWorldMut;
 use bevy_ecs::world::World;
-use mcrs_minecraft_engine_slots::Slots;
 use mcrs_minecraft_inventory_menu::MenuLayout;
 
 use crate::CloseOrigin;
@@ -108,23 +107,6 @@ fn open(
             return;
         }
     }
-    let layout = match parts.holders() {
-        &[right, player, left]
-            if player == viewer
-                && layout.kind() == Some(MenuLayout::DOUBLE_CHEST_KIND)
-                && right != left
-                && right != viewer
-                && left != viewer
-                && [right, left].into_iter().all(|half| {
-                    world
-                        .get::<Slots>(half)
-                        .is_some_and(|slots| slots.len() == 27)
-                }) =>
-        {
-            layout.with_chest_halves()
-        }
-        _ => layout,
-    };
     let mut menu = world.spawn((layout, parts, buttons, MenuOf(viewer)));
     if let Some(title) = title {
         menu.insert(title);

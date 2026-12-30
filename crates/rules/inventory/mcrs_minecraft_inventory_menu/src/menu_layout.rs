@@ -146,8 +146,7 @@ fn fits(range: MenuRange, len: u16) -> bool {
 impl MenuLayout {
     pub const GENERIC_CONTAINER: u8 = 0;
     pub const GENERIC_PLAYER: u8 = 1;
-    const LEFT_CHEST: u8 = 2;
-    pub const DOUBLE_CHEST_KIND: MenuType = MenuType::Generic9x6;
+    pub const LEFT_CHEST: u8 = 2;
 
     pub const INVENTORY: MenuLayout = MenuLayout {
         kind: None,
@@ -196,18 +195,16 @@ impl MenuLayout {
     }
 
     #[must_use]
-    pub fn with_chest_halves(mut self) -> Self {
-        if self.kind == Some(Self::DOUBLE_CHEST_KIND)
-            && self == Self::generic(Self::DOUBLE_CHEST_KIND, 54)
-        {
-            for entry in self.entries.to_mut() {
-                if entry.part == Self::GENERIC_CONTAINER && entry.index >= 27 {
-                    entry.part = Self::LEFT_CHEST;
-                    entry.index -= 27;
-                }
-            }
+    pub fn double_chest() -> Self {
+        let mut layout = Self::generic(MenuType::Generic9x6, 54);
+        let left = layout.entries.to_mut().iter_mut().skip(27).zip(0..27);
+        for (entry, index) in left {
+            *entry = MenuEntry {
+                part: Self::LEFT_CHEST,
+                index,
+            };
         }
-        self
+        layout
     }
 
     fn generic(kind: MenuType, container: u16) -> Self {
