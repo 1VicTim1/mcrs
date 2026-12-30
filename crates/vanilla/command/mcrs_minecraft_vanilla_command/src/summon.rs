@@ -14,6 +14,7 @@ use mcrs_minecraft_entity_key::{BirthSequences, BirthSource, EntityUuid};
 use mcrs_minecraft_entity_type_key::entity_type_keys::EntityType;
 use mcrs_minecraft_entity_type_key::registry_keys::ENTITY_TYPE;
 use mcrs_minecraft_item_entity::ItemEntity;
+use mcrs_minecraft_item_registries::registry_names::RegistryNames;
 use mcrs_minecraft_item_stack::ItemStack;
 use mcrs_minecraft_item_stack_saved::read_saved;
 use mcrs_minecraft_item_table::ItemTable;
@@ -113,10 +114,10 @@ fn read_summon(
     entity_type: EntityType,
     nbt: Option<NbtCompound>,
     table: Option<&ItemTable>,
-    loot_tables: Option<Entries<'_, LootTable>>,
+    registries: Option<&Registries>,
 ) -> Option<(Summon, Option<u128>)> {
     if entity_type == EntityType::Item {
-        let item = read_item_keys(nbt?, table?)?;
+        let item = read_item_keys(nbt?, table?, registries?)?;
         let uuid = item.uuid;
         return Some((Summon::Item(item), uuid));
     }
@@ -132,6 +133,7 @@ fn read_summon(
             None,
         ),
         Some(compound) => {
+            let loot_tables = registries.and_then(Registries::entries::<LootTable>);
             let Summoned { extras, uuid } = read_keys(compound, loot_tables)?;
             (
                 Summon::Mob {
@@ -182,13 +184,9 @@ fn summon_entity(
         .map(|text| text.read())
         .transpose()
         .map_err(|_| failed())?;
-    let loot_tables = context
-        .lookup()
-        .registry_lookup()
-        .registries
-        .and_then(Registries::entries::<LootTable>);
+    let registries = context.lookup().registry_lookup().registries;
     let (summon, uuid) =
-        read_summon(entity_type, nbt, spawns.table.as_deref(), loot_tables).ok_or_else(failed)?;
+        read_summon(entity_type, nbt, spawns.table.as_deref(), registries).ok_or_else(failed)?;
     if order.tick != births.tick() {
         *order = SummonOrder {
             tick: births.tick(),
@@ -334,14 +332,22 @@ struct SummonedItem {
     uuid: Option<u128>,
 }
 
-fn read_item_keys(compound: NbtCompound, table: &ItemTable) -> Option<SummonedItem> {
+fn read_item_keys(
+    compound: NbtCompound,
+    table: &ItemTable,
+    registries: &Registries,
+) -> Option<SummonedItem> {
+    let names = RegistryNames::new(registries, table);
     let mut stack = None;
     let mut values = ItemEntity::default();
     let (mut owner, mut thrower, mut uuid) = (None, None, None);
     for (key, tag) in compound {
         match (key.as_str(), tag) {
             ("Item", NbtTag::Compound(saved)) => {
-                stack = Some(ItemStack::normalize(read_saved(&saved, table).ok()?, table));
+                stack = Some(ItemStack::normalize(
+                    read_saved(&saved, &names).ok()?,
+                    table,
+                ));
             }
             ("Age", NbtTag::Short(age)) => values.age = age,
             ("PickupDelay", NbtTag::Short(delay)) => values.pickup_delay = delay,
