@@ -4,8 +4,9 @@ use std::mem;
 use bevy_ecs::entity::Entity;
 use bevy_ecs::message::MessageWriter;
 use bevy_ecs::resource::Resource;
-use bevy_ecs::system::Commands;
+use bevy_ecs::system::{Commands, Query};
 use mcrs_minecraft_block::definition::Blocks;
+use mcrs_minecraft_engine_columns::RawBlockEntities;
 use mcrs_minecraft_engine_section::{BlockEntities, DimensionViewMut};
 use mcrs_minecraft_protocol_clientbound::chunk::ChunkBlockUpdateEntry;
 use mcrs_minecraft_protocol_clientbound::clientbound::{
@@ -15,7 +16,7 @@ use mcrs_minecraft_random_tick::BlockUpdateFlags;
 use mcrs_minecraft_simulation::BlockWrite;
 use mcrs_minecraft_volume::{BlockVolume, SectionBlocks};
 use mcrs_minecraft_wire::BlockStateNumber;
-use mcrs_voxel::{BlockPos, BlockStateId, ColumnPos, LocalPos, SectionPos};
+use mcrs_voxel::{BlockPos, ColumnPos, LocalPos, SectionPos};
 use rustc_hash::FxHashMap;
 
 use mcrs_minecraft_engine_bus::{ColumnAudience, ColumnChange, PacketPayload};
@@ -167,7 +168,7 @@ impl BlockEntityJoin {
         self.replaced.extend(
             writes
                 .iter()
-                .filter(|write| replaces_block(blocks, write.old, write.new))
+                .filter(|write| blocks.replaces_block(write.old, write.new))
                 .map(|write| write.pos),
         );
         self.replaced.sort_unstable_by_key(|&pos| by_section(pos));
@@ -241,10 +242,11 @@ impl BroadcastMarks {
         }
     }
 
-    pub(crate) fn despawn_replaced(
+    pub(crate) fn remove_replaced(
         &mut self,
         entities: &StepBlockEntities,
         commands: &mut Commands,
+        kept: &mut Query<&'static mut RawBlockEntities>,
     ) {
         let join = &mut self.scratch.join;
         join.collect_replaced(entities.writes, entities.blocks);
@@ -258,6 +260,12 @@ impl BroadcastMarks {
             find(entities.block_entities, section, positions, &mut join.found);
             for &entity in join.found.iter().flatten() {
                 commands.entity(entity).try_despawn();
+            }
+            let replaced = |pos: Option<BlockPos>| pos.is_some_and(|pos| join.is_replaced(pos));
+            if let Ok(mut kept) = kept.get_mut(section)
+                && kept.0.iter().any(|entry| replaced(entry.position()))
+            {
+                kept.0.retain(|entry| !replaced(entry.position()));
             }
         }
     }
@@ -294,10 +302,6 @@ pub(crate) struct StepBlockEntities<'a> {
     pub(crate) block_entities: &'a BlockEntities<'a, 'a>,
     pub(crate) blocks: &'a Blocks,
     pub(crate) writes: &'a [BlockWrite],
-}
-
-fn replaces_block(blocks: &Blocks, old: BlockStateId, new: BlockStateId) -> bool {
-    blocks.block_index(old) != blocks.block_index(new)
 }
 
 fn block_payload<S: SectionBlocks>(

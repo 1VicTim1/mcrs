@@ -14,6 +14,7 @@ use mcrs_minecraft_engine_block_update::{
 use mcrs_minecraft_engine_bus::{ColumnAudience, ColumnChange, GameTime, PacketPayload};
 use mcrs_minecraft_engine_column_lifecycle::SectionSimulation;
 use mcrs_minecraft_engine_column_streams::ColumnStreams;
+use mcrs_minecraft_engine_columns::RawBlockEntities;
 use mcrs_minecraft_engine_columns::ScheduledTicks;
 use mcrs_minecraft_engine_dimension::{Dimension, GameRules};
 use mcrs_minecraft_engine_entity_query::NearbyEntities;
@@ -300,7 +301,7 @@ impl<B: BlockBehaviour<WorldKinds>> Stepper<'_, '_, '_, B> {
         };
         outlets
             .marks
-            .despawn_replaced(&entities, &mut outlets.commands);
+            .remove_replaced(&entities, &mut outlets.commands, &mut outlets.kept);
         for write in &self.out.writes {
             let chunk_pos = SectionPos::from(write.pos);
             let Some(chunk) = view.section_entity(chunk_pos) else {
@@ -355,6 +356,7 @@ pub(crate) struct StepOutlets<'w, 's> {
     placed: MessageWriter<'w, BlockPlaced>,
     pub(crate) dropped: MessageWriter<'w, BlockDropsRolled>,
     falls: MessageWriter<'w, FallRequest>,
+    kept: Query<'w, 's, &'static mut RawBlockEntities>,
 }
 
 #[derive(SystemParam)]
