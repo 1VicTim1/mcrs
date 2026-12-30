@@ -388,3 +388,41 @@ fn plc_prt_005_side_face_cursor_and_door_balance() {
         );
     }
 }
+
+#[test]
+fn chp_plc_005_the_read_positions_do_not_depend_on_a_result() {
+    let east = P + Direction::East.normal();
+    let west = P + Direction::West.normal();
+    let chest = state("chest", &[]);
+    for (face, sneaking, expected) in [
+        (Direction::Up, false, &[P, east, west][..]),
+        (Direction::West, false, &[P, east, west]),
+        (Direction::West, true, &[P, east]),
+        (Direction::East, true, &[P, west]),
+        (Direction::Up, true, &[P]),
+        (Direction::Down, true, &[P]),
+    ] {
+        for found in [BlockStateId::AIR, chest] {
+            let request = PlaceRequest {
+                clicked: P,
+                face,
+                cursor: [0.5, 0.5, 0.5],
+                yaw: 0.0,
+                pitch: 0.0,
+                sneaking,
+                held: chest,
+            };
+            let mut read = Vec::new();
+            let placed = BlockBehaviour::<WorldKinds>::place(&RULES.1, &request, |pos| {
+                read.push(pos);
+                Ok(if pos == P { BlockStateId::AIR } else { found })
+            });
+            assert!(placed.is_ok(), "{face:?}: {placed:?}");
+            read.sort_by_key(|pos| (pos.x, pos.y, pos.z));
+            read.dedup();
+            let mut expected = expected.to_vec();
+            expected.sort_by_key(|pos| (pos.x, pos.y, pos.z));
+            assert_eq!(read, expected, "{face:?}, sneak {sneaking}, {found:?}");
+        }
+    }
+}
