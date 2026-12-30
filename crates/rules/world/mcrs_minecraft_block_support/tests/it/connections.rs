@@ -13,7 +13,7 @@ use mcrs_minecraft_block_key::fluid_keys::Fluid;
 use mcrs_minecraft_block_support::{
     BlockConnections, BlockParts, BlockPlacing, BlockSupport, SupportAndConnections,
 };
-use mcrs_minecraft_core::Direction;
+use mcrs_minecraft_core::{Direction, Rotation};
 use mcrs_minecraft_random_tick::{BlockUpdateFlags, GameTick, ShardId, SubTick};
 use mcrs_minecraft_registry_fixtures::{corpus, test_registries};
 use mcrs_minecraft_resource_id::Id;
@@ -439,6 +439,184 @@ fn vanilla_connections_fixture_matches_specification() {
         failures.len(),
         failures.join("\n")
     );
+}
+
+const LOOKS: [Rotation; 4] = [
+    Rotation::None,
+    Rotation::Clockwise90,
+    Rotation::Clockwise180,
+    Rotation::Counterclockwise90,
+];
+
+struct Turned<'a> {
+    base: BlockStateId,
+    given: Props<'a>,
+}
+
+impl<'a> Turned<'a> {
+    fn new(text: &'a str, turn: Rotation) -> Self {
+        let (name, mut given) =
+            block_and_props(text).unwrap_or_else(|| panic!("malformed block state {text:?}"));
+        if name.ends_with("chest") {
+            let facing = given
+                .iter()
+                .position(|(property, _)| *property == "facing")
+                .map_or("north", |index| given.remove(index).1);
+            let facing = Direction::from_name(facing).unwrap_or_else(|| panic!("{facing}"));
+            given.push(("facing", turn.rotate(facing).name()));
+        }
+        Self {
+            base: block_state(name),
+            given,
+        }
+    }
+
+    fn state(&self) -> BlockStateId {
+        self.given
+            .iter()
+            .fold(self.base, |state, (property, value)| {
+                RULES
+                    .0
+                    .owner(state)
+                    .and_then(|entry| entry.with_text(state, property, value))
+                    .unwrap_or_else(|| panic!("no property {property}={value} on {state:?}"))
+            })
+    }
+}
+
+fn pair_of(chest: &str, turn: Rotation) -> World {
+    let mut world = World::default();
+    world.strict(P, Turned::new(chest, turn).state());
+    let other = chest.replace("type=left", "type=right");
+    if other != chest {
+        let east = P + turn.rotate(Direction::East).normal();
+        world.strict(east, Turned::new(&other, turn).state());
+    }
+    world
+}
+
+#[test]
+fn chp_upd_001_to_004_a_set_at_the_partner_position() {
+    #[rustfmt::skip]
+    let rows = [
+        ("chest[type=left,waterlogged=true]", "air", "chest[type=single,waterlogged=true]", "air"),
+        ("chest[type=left,waterlogged=true]", "stone", "chest[type=single,waterlogged=true]", "stone"),
+        ("chest[type=left,waterlogged=true]", "ender_chest", "chest[type=single,waterlogged=true]", "ender_chest"),
+        ("chest[type=left]", "trapped_chest[type=right]", "chest[type=single]", "trapped_chest[type=single]"),
+        ("chest[type=left]", "chest[type=single]", "chest[type=left]", "chest[type=single]"),
+        ("chest[type=left]", "chest[facing=south,type=single]", "chest[type=left]", "chest[facing=south,type=single]"),
+        ("chest[type=left]", "chest[type=left]", "chest[type=left]", "chest[type=left]"),
+        ("chest[type=left]", "chest[type=right,waterlogged=true]", "chest[type=left]", "chest[type=right,waterlogged=true]"),
+        ("chest[type=single,waterlogged=true]", "chest[type=right]", "chest[type=left,waterlogged=true]", "chest[type=right]"),
+        ("chest[type=single]", "chest[type=left]", "chest[type=single]", "chest[type=left]"),
+        ("chest[type=single]", "chest[type=single]", "chest[type=single]", "chest[type=single]"),
+        ("chest[type=single]", "trapped_chest[type=right]", "chest[type=single]", "trapped_chest[type=right]"),
+        ("copper_chest[type=left]", "exposed_copper_chest[facing=south,type=single]", "exposed_copper_chest[type=left]", "exposed_copper_chest[facing=south,type=single]"),
+        ("copper_chest[type=left]", "chest[type=right]", "copper_chest[type=single]", "chest[type=single]"),
+        ("copper_chest[type=single]", "exposed_copper_chest[type=single]", "copper_chest[type=single]", "exposed_copper_chest[type=single]"),
+    ];
+    for turn in LOOKS {
+        for (chest, new, expected, neighbour) in rows {
+            let mut world = pair_of(chest, turn);
+            let east = P + turn.rotate(Direction::East).normal();
+            let set = Turned::new(new, turn);
+            world.set(east, set.base, &set.given);
+            assert_eq!(
+                [world.get(P), world.get(east)],
+                [expected, neighbour].map(|text| Turned::new(text, turn).state()),
+                "{chest} next to {new}, {turn:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn chp_upd_004_a_change_at_another_side() {
+    let around = [
+        (Direction::West, "stone"),
+        (Direction::North, "stone"),
+        (Direction::South, "stone"),
+        (Direction::Up, "stone"),
+        (Direction::Down, "dirt"),
+    ];
+    let rows: [(&str, bool, &[(Direction, &str)]); 4] = [
+        ("chest[type=left]", true, &around),
+        (
+            "chest[type=left]",
+            true,
+            &[(Direction::West, "chest[type=left]")],
+        ),
+        ("chest[type=left]", false, &[(Direction::West, "stone")]),
+        (
+            "copper_chest[type=left]",
+            true,
+            &[(Direction::West, "exposed_copper_chest[type=single]")],
+        ),
+    ];
+    for turn in LOOKS {
+        for (chest, paired, changes) in rows {
+            let mut world = pair_of(chest, turn);
+            if !paired {
+                let east = P + turn.rotate(Direction::East).normal();
+                world.strict(east, BlockStateId::AIR);
+            }
+            for &(side, new) in changes {
+                let set = Turned::new(new, turn);
+                world.set(P + turn.rotate(side).normal(), set.base, &set.given);
+            }
+            assert_eq!(
+                world.get(P),
+                Turned::new(chest, turn).state(),
+                "{chest} after {changes:?}, {turn:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn chp_upd_005_a_set_calculates_the_state_of_a_chest() {
+    #[rustfmt::skip]
+    let rows = [
+        ("chest", "chest", "chest[type=left]", "chest[type=right]"),
+        ("chest", "chest[type=single]", "chest[type=single]", "chest[type=right]"),
+        ("exposed_copper_chest", "waxed_oxidized_copper_chest", "exposed_copper_chest[type=left]", "exposed_copper_chest[type=right]"),
+        ("copper_chest", "oxidized_copper_chest[type=left]", "copper_chest[type=left]", "copper_chest[type=right]"),
+    ];
+    for turn in LOOKS {
+        let east = P + turn.rotate(Direction::East).normal();
+        for (neighbour, placed, expected, neighbour_after) in rows {
+            let mut world = World::default();
+            let half = format!("{neighbour}[type=right]");
+            world.strict(east, Turned::new(&half, turn).state());
+            let set = Turned::new(placed, turn);
+            world.set(P, set.base, &set.given);
+            assert_eq!(
+                [world.get(P), world.get(east)],
+                [expected, neighbour_after].map(|text| Turned::new(text, turn).state()),
+                "{placed} next to {neighbour}, {turn:?}"
+            );
+        }
+    }
+    for (turn, expected) in [
+        (Rotation::None, "chest[type=right]"),
+        (Rotation::Clockwise180, "chest[type=left]"),
+    ] {
+        let mut world = World::default();
+        for (side, half) in [
+            (Direction::East, "chest[type=right]"),
+            (Direction::West, "chest[type=left]"),
+        ] {
+            let pos = P + turn.rotate(side).normal();
+            world.strict(pos, Turned::new(half, turn).state());
+        }
+        let set = Turned::new("chest", turn);
+        world.set(P, set.base, &set.given);
+        assert_eq!(
+            world.get(P),
+            Turned::new(expected, turn).state(),
+            "the west side is first, {turn:?}"
+        );
+    }
 }
 
 #[test]
