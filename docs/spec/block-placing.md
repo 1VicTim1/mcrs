@@ -857,7 +857,8 @@ other rows have the look south:
 **PLC-PRT-006** (`black_box_confirmed`, semantic). A chest can join a neighbour chest.
 `chest-pairs.md`, CHP-PLC-001 to CHP-PLC-004, states when it joins and the state of both chests. When it
 joins, both chests change in one `section_blocks_update` if they are in the same section. Otherwise each
-change has its own `block_update`. A neighbour chest that does not join does not change.
+change has its own `block_update`. The placement does not change a neighbour chest that does not join. A shape update of
+the placement can make a neighbour half without a partner a single chest (CHP-UPD-002).
 
 **PLC-PRT-007** (`design`, deviation, confidence high). The server writes both parts of a block before
 it sends the first shape update or neighbour update of the placement. Then it sends the updates of the
