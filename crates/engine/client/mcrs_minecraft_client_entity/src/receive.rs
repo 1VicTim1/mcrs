@@ -3,9 +3,10 @@ use std::num::NonZeroU32;
 use bevy_ecs::prelude::*;
 use glam::DVec3;
 use mcrs_minecraft_attribute_key::attribute_keys::Attribute;
-use mcrs_minecraft_client_player::apply_entity_data;
+use mcrs_minecraft_client_player::LocalPlayerAvatar;
 use mcrs_minecraft_client_session::{
     AcceptedEntityData, CurrentDimension, InSession, JoinedGame, LocalPlayer, LocalPlayerSpawned,
+    insert_entity_form,
 };
 use mcrs_minecraft_engine_entity::{Passengers, Riding, Velocity};
 use mcrs_minecraft_engine_entity_data::{
@@ -20,9 +21,9 @@ use mcrs_minecraft_entity_attribute::AttributeInstances;
 use mcrs_minecraft_entity_key::{Cause, EntityUuid};
 use mcrs_minecraft_entity_kind::{LivingKind, has_kind};
 use mcrs_minecraft_entity_type_key::entity_type_keys::EntityType;
+use mcrs_minecraft_entity_value::{EntityScale, ShownHealth};
 use mcrs_minecraft_entity_visual::{
-    ClientEntity, Equipment, KindData, Living, Motion, OrbTurn, Placement, PlayerPoseTicks,
-    SyncedData, is_simulated,
+    ClientEntity, Equipment, Living, Motion, OrbTurn, Placement, PlayerPoseTicks, is_simulated,
 };
 use mcrs_minecraft_entity_visual_frame::{ArmSwing, WardenEvents};
 use mcrs_minecraft_item_registries::registry_names::RegistryNames;
@@ -106,13 +107,10 @@ fn on_add_entity(
         kind,
         Motion::new(placement, packet.pos),
         Age::new(0),
-        SyncedData {
-            kind_data: KindData::initial(kind),
-            ..SyncedData::default()
-        },
         InSession(event.entity),
     ));
     insert_kind(spawned.reborrow(), kind);
+    insert_entity_form(spawned.reborrow(), kind);
     let velocity = packet.movement.0;
     if is_simulated(kind) {
         let start = BodyStart::new(BodyState {
@@ -214,7 +212,6 @@ fn on_set_entity_data(
     entities: Res<NetworkEntities>,
     mut query: Query<(
         &EntityType,
-        &mut SyncedData,
         Option<&mut Fuse>,
         Option<&mut ItemEntityStack>,
         Option<&mut NoGravity>,
@@ -228,11 +225,10 @@ fn on_set_entity_data(
     let Some(entity) = entities.get(packet.entity_id.0) else {
         return;
     };
-    let Ok((&kind, mut data, mut fuse, mut stack, mut gravity)) = query.get_mut(entity) else {
+    let Ok((&kind, mut fuse, mut stack, mut gravity)) = query.get_mut(entity) else {
         return;
     };
     let entries = &packet.metadata.0;
-    apply_entity_data(&mut data, kind, entries);
     received.receive(
         kind,
         entries,
@@ -328,17 +324,20 @@ fn on_update_attributes(
 
 pub(crate) fn sync_scale(
     mut changes: MessageReader<AttributeChanged>,
-    mut entities: Query<(&Attributes, &mut SyncedData), Without<LocalPlayer>>,
+    entities: Query<(&Attributes, Option<&EntityScale>), Without<LocalPlayer>>,
+    mut commands: Commands,
 ) {
     for change in changes.read() {
         if change.attribute != Attribute::Scale {
             continue;
         }
-        let Ok((attributes, data)) = entities.get_mut(change.target) else {
+        let Ok((attributes, held)) = entities.get(change.target) else {
             continue;
         };
-        if let Some(scale) = attributes.instances().value(Attribute::Scale) {
-            data.map_unchanged(|data| &mut data.scale).set_if_neq(scale);
+        if let Some(scale) = attributes.instances().value(Attribute::Scale)
+            && held.copied().unwrap_or_default().0 != scale
+        {
+            commands.entity(change.target).insert(EntityScale(scale));
         }
     }
 }
@@ -348,6 +347,7 @@ fn on_damage_event(
     entities: Res<NetworkEntities>,
     connections: Query<&JoinedGame>,
     own_player: Query<Entity, With<LocalPlayer>>,
+    avatar: Query<Entity, With<LocalPlayerAvatar>>,
     clients: Query<&ClientEntity>,
     mut living: Query<&mut Living>,
     mut damaged: MessageWriter<EntityDamaged>,
@@ -359,19 +359,19 @@ fn on_damage_event(
     let own = connections
         .get(event.entity)
         .is_ok_and(|joined| joined.player_id == network_id);
-    let entity = if own {
-        own_player.single().ok()
+    let (entity, drawn) = if own {
+        (own_player.single().ok(), avatar.single().ok())
     } else {
-        entities.get(network_id)
+        let entity = entities.get(network_id);
+        (entity, entity)
     };
-    let Some(entity) = entity else {
-        return;
-    };
-    if let Ok(mut living) = living.get_mut(entity) {
+    if let Some(drawn) = drawn
+        && let Ok(mut living) = living.get_mut(drawn)
+    {
         living.hurt();
         living.walk.hurt();
     }
-    let Ok(damage_type) = u32::try_from(packet.damage_type.0) else {
+    let (Some(entity), Ok(damage_type)) = (entity, u32::try_from(packet.damage_type.0)) else {
         return;
     };
     let uuid_of = |shifted_id: i32| {
@@ -394,11 +394,24 @@ fn on_damage_event(
 fn on_hurt_animation(
     event: On<Received<ClientboundHurtAnimation>>,
     entities: Res<NetworkEntities>,
+    connections: Query<&JoinedGame>,
+    avatar: Query<Entity, With<LocalPlayerAvatar>>,
     mut living: Query<&mut Living>,
 ) {
-    if let Some(packet) = event.packet()
-        && let Some(entity) = entities.get(packet.entity_id.0)
-        && let Ok(mut living) = living.get_mut(entity)
+    let Some(packet) = event.packet() else {
+        return;
+    };
+    let network_id = packet.entity_id.0;
+    let own = connections
+        .get(event.entity)
+        .is_ok_and(|joined| joined.player_id == network_id);
+    let drawn = if own {
+        avatar.single().ok()
+    } else {
+        entities.get(network_id)
+    };
+    if let Some(drawn) = drawn
+        && let Ok(mut living) = living.get_mut(drawn)
     {
         living.hurt();
     }
@@ -407,14 +420,15 @@ fn on_hurt_animation(
 fn on_entity_event(
     event: On<Received<ClientboundEntityEvent>>,
     entities: Res<NetworkEntities>,
-    mut data: Query<&mut SyncedData, With<Living>>,
+    living: Query<(), With<Living>>,
+    mut commands: Commands,
 ) {
     if let Some(packet) = event.packet()
         && packet.entity_status == DEATH_EVENT
         && let Some(entity) = entities.get(packet.entity_id)
-        && let Ok(mut data) = data.get_mut(entity)
+        && living.contains(entity)
     {
-        data.health = 0.0;
+        commands.entity(entity).insert(ShownHealth(0.0));
     }
 }
 
