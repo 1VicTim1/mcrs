@@ -8,14 +8,14 @@ use bevy_ecs::message::{Message, MessageCursor, Messages};
 use bevy_ecs::query::With;
 use bevy_ecs::resource::Resource;
 use bevy_ecs::schedule::{ScheduleLabel, SystemSet};
-use bevy_ecs::system::{Res, ResMut};
+use bevy_ecs::system::{Query, Res, ResMut};
 use bevy_ecs::world::{Mut, World};
 use mcrs_engine_cell::{SubAppWorld, Tick};
 use mcrs_minecraft_core::WorldDifficulty;
 use mcrs_minecraft_engine_column_lifecycle::{
     ColumnCoverage, ColumnTraceLog, HotTicket, LoadCentres, TraceEvent,
 };
-use mcrs_minecraft_engine_entity::{ChangeDimensionRequest, DimensionChangeCause, Player};
+use mcrs_minecraft_engine_entity::Player;
 use mcrs_minecraft_engine_section::ColumnPosComponent;
 use mcrs_minecraft_environment::{AdvanceTime, WorldClocks};
 use mcrs_minecraft_profile_key::ServicesKeys;
@@ -41,6 +41,7 @@ use mcrs_minecraft_engine_dimensions::{DimensionAnswer, DimensionOrder, Dimensio
 use mcrs_minecraft_engine_player_flow::OrderedPlayer;
 use mcrs_minecraft_engine_player_flow::PlayerSaveQueue;
 use mcrs_minecraft_engine_player_flow::{Departure, PlayerTransfer};
+use mcrs_minecraft_engine_player_state::{Arrival, DepartureRequest, DepartureRequests};
 use mcrs_minecraft_engine_shared::{
     EditOps, InboundPlayerDespawn, InboundPlayerPacket, InboundPlayerSpawn, OpList,
     OutboundPlayerLeft, OutboundPlayerReleased, ServerEdit, TileEvents, Weather,
@@ -287,24 +288,24 @@ fn apply_input(world: &mut World, _tick: Tick, input: DimInput) {
         answer.deliver(world);
     }
     if let Some(spawn) = input.evict_to {
-        evict_players(world, &spawn);
+        world.insert_resource(spawn);
     }
 }
 
-fn evict_players(world: &mut World, spawn: &WorldSpawn) {
-    let Some(mut players) = world.try_query_filtered::<Entity, With<Player>>() else {
-        return;
-    };
-    let evicted: Vec<ChangeDimensionRequest> = players
-        .iter(world)
-        .map(|player| ChangeDimensionRequest {
-            player,
-            to: spawn.dimension.clone(),
-            transform: spawn.transform,
-            cause: DimensionChangeCause::Eviction,
-        })
-        .collect();
-    world.write_message_batch(evicted);
+pub(crate) fn evict_players(
+    spawn: Res<WorldSpawn>,
+    players: Query<Entity, With<Player>>,
+    mut departures: ResMut<DepartureRequests>,
+) {
+    for player in &players {
+        if departures.destination(player).is_none() {
+            departures.order(DepartureRequest {
+                player,
+                to: spawn.dimension.clone(),
+                arrival: Arrival::at_world_spawn(spawn.transform),
+            });
+        }
+    }
 }
 
 fn queue<T>(held: &mut Vec<T>, arrived: Vec<T>) {
@@ -321,6 +322,7 @@ fn take_output(world: &mut World, ran_since: Option<Instant>) -> DimOutput {
         ..DimOutput::default()
     };
     world.remove_resource::<mcrs_minecraft_engine_columns::SaveRequest>();
+    world.remove_resource::<WorldSpawn>();
     mcrs_minecraft_engine_player_flow::depart_players(world, &mut output.departures);
     drain_into(world, &mut output.prepared);
     drain_into(world, &mut output.client.packets);

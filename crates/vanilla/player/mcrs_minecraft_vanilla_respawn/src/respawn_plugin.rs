@@ -7,7 +7,8 @@ use mcrs_minecraft_engine_column_lifecycle::ColumnTicketSet;
 use mcrs_minecraft_engine_damage::DamageSet;
 use mcrs_minecraft_engine_dimension::GameRules;
 use mcrs_minecraft_engine_health::RespawnRequest;
-use mcrs_minecraft_engine_player_flow::{EnterLevel, EnterLevelSet, InboundPlayerSpawnSet};
+use mcrs_minecraft_engine_player_flow::{EnterLevelSet, InboundPlayerSpawnSet};
+use mcrs_minecraft_engine_player_state::EnterLevel;
 use mcrs_minecraft_engine_shared::{DimInboxDrain, InboundPlayerDespawn};
 use mcrs_minecraft_engine_tick::TickSet;
 

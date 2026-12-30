@@ -985,7 +985,7 @@ mod tests {
     use mcrs_minecraft_engine_bus::{ColumnRequest, OutboundPlayerPacket};
     use mcrs_minecraft_engine_columns::{ColumnWant, GenerationPin};
     use mcrs_minecraft_engine_dimension::WorldSave;
-    use mcrs_minecraft_engine_entity::{Player, Transform};
+    use mcrs_minecraft_engine_entity::Player;
     use mcrs_minecraft_engine_player_flow::{
         Leaver, PlayerFlowPlugin, PlayerPersistencePlugin, despawn_leavers,
     };
@@ -993,6 +993,7 @@ mod tests {
     use mcrs_minecraft_engine_session::PlayerSession;
     use mcrs_minecraft_engine_shared::{GameProfile, InboundPlayerSpawn};
     use mcrs_minecraft_heightmap::ColumnHeightmapSet;
+    use mcrs_minecraft_motion_state::Transform;
     use mcrs_minecraft_player_file_fixtures::{temp_world_dir, test_profile};
     use mcrs_minecraft_save::player_dat_path;
     use mcrs_voxel::BlockStateId;

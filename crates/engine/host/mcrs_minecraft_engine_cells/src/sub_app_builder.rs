@@ -1,15 +1,17 @@
 use std::path::PathBuf;
 
-use bevy_app::{FixedPreUpdate, FixedUpdate, Last, PluginsState, SubApp};
+use bevy_app::{FixedPreUpdate, FixedUpdate, Last, PluginsState, PostUpdate, SubApp};
 use bevy_ecs::message::Messages;
 use bevy_ecs::resource::Resource;
 use bevy_ecs::schedule::IntoScheduleConfigs;
+use bevy_ecs::schedule::common_conditions::resource_exists;
 use bevy_ecs::system::Res;
 use bevy_ecs::world::World;
 use mcrs_engine_store::Backing;
 use tracing::warn;
 
-use crate::dim_tick::{DimInbox, drain_dim_inbox, inbox_holds_messages};
+use crate::dim_tick::{DimInbox, drain_dim_inbox, evict_players, inbox_holds_messages};
+use crate::dimension_door::WorldSpawn;
 use crate::folder_claims::FolderAccess;
 use crate::own_players::{OwnPlayers, report_own_players};
 use crate::resolve_dimension::NewDimensionFile;
@@ -39,7 +41,7 @@ use mcrs_minecraft_engine_dimensions::{
 };
 use mcrs_minecraft_engine_player::DimPlayerPlugin;
 use mcrs_minecraft_engine_player::PlayerTrackerPlugin;
-use mcrs_minecraft_engine_player_flow::{DepartureRequests, OrderedPlayer};
+use mcrs_minecraft_engine_player_flow::OrderedPlayer;
 use mcrs_minecraft_engine_section::ColumnLifecycleSet;
 use mcrs_minecraft_engine_shared::{DimInboxDrain, InboundPlayerSpawn};
 use mcrs_minecraft_engine_tick::TickSet;
@@ -266,6 +268,10 @@ fn add_engine_parts(sub_app: &mut SubApp, rules: Option<DimensionBlockRules>) {
         rules.add_to(sub_app);
     }
     sub_app.add_plugins((BlockRequestPlugin, DimPlayerPlugin));
+    sub_app.add_systems(
+        PostUpdate,
+        evict_players.run_if(resource_exists::<WorldSpawn>),
+    );
     sub_app.add_plugins(DimHeightmapPlugin);
     sub_app.add_plugins(ColumnStorePlugin::<ColumnStreams>::default());
 }
@@ -308,13 +314,11 @@ fn register_cell_messages(sub_app: &mut SubApp) {
     sub_app.add_message::<mcrs_minecraft_engine_shared::InboundPlayerPacket>();
     sub_app.init_resource::<Messages<mcrs_minecraft_engine_tab_list::OutboundTabPlayer>>();
     sub_app.add_message::<mcrs_minecraft_engine_player_flow::PlayerTransfer>();
-    sub_app.add_message::<mcrs_minecraft_engine_entity::ChangeDimensionRequest>();
     sub_app.add_message::<OrderedPlayer>();
     sub_app.add_message::<CommandHandoff>();
     sub_app.add_message::<ShutdownRequest>();
     sub_app.init_resource::<DimMail>();
     sub_app.init_resource::<DimensionOrders>();
-    sub_app.init_resource::<DepartureRequests>();
     sub_app.init_resource::<ForeignPlayers>();
     sub_app.init_resource::<OwnPlayers>();
     sub_app.add_systems(Last, report_own_players);

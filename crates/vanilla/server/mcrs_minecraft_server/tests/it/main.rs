@@ -65,16 +65,18 @@ mod dimension {
     pub(crate) mod dimension_list;
     mod dimension_plugins;
     mod dimension_type;
+    mod entity_teleport;
 }
 mod mob {
     mod dead_targets;
     mod entity_replication;
     mod item_summon;
     mod mob_ai;
-    mod mob_loot;
+    pub(crate) mod mob_loot;
     pub(crate) mod mob_replication;
     pub(crate) mod pets;
     pub(crate) mod pig_watch;
+    pub(crate) mod summon_keys;
 }
 mod player {
     mod death_drops;

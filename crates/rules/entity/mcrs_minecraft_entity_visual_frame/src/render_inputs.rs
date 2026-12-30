@@ -6,15 +6,18 @@ use mcrs_minecraft_entity_type_key::entity_type_keys::EntityType;
 use mcrs_minecraft_entity_value::{Baby, EntityScale};
 use mcrs_minecraft_entity_value::{ShownHealth, VariantId};
 use mcrs_minecraft_entity_visual::{
-    EntityForm, EntityFormQuery, EntityFormRow, Equipment, Living, Motion, PlayerPoseTicks,
-    walk::WalkFrame,
+    DrawnAt, DrawnAtRow, EntityForm, EntityFormRow, Equipment, KindTicks, Living, Motion,
+    PlayerPoseTicks, entity_size, walk::WalkFrame,
 };
-use mcrs_minecraft_motion_state::{Age, OnGround};
+#[cfg(feature = "bevy")]
+use mcrs_minecraft_entity_visual::{DrawnAtQuery, EntityFormQuery};
+use mcrs_minecraft_motion_state::{Age, OnGround, Transform};
 use mcrs_minecraft_numeric as numeric;
 use mcrs_minecraft_pose::Pose;
 use mcrs_minecraft_trig as trig;
 
 use crate::arm_swing::ArmSwing;
+use crate::in_water::InWater;
 #[cfg(feature = "bevy")]
 use crate::render_flags::RenderFlagsChanged;
 use crate::render_flags::{RenderFlags, RenderFlagsQuery, RenderFlagsRow, draws_fire};
@@ -25,9 +28,15 @@ use crate::warden_events::WardenEvents;
 pub const TICKS_PER_SECOND: f32 = 20.0;
 pub const MOVING_DISTANCE: f64 = 1e-5;
 
+#[cfg(feature = "bevy")]
 pub type RenderInputsQuery = (
     &'static EntityType,
-    &'static Motion,
+    (
+        DrawnAtQuery,
+        &'static Motion,
+        &'static KindTicks,
+        Option<&'static InWater>,
+    ),
     &'static OnGround,
     &'static Age,
     Option<&'static Living>,
@@ -56,7 +65,10 @@ pub type RenderStateChanged = Or<(
 #[derive(Clone, Copy, Debug)]
 pub struct RenderInputs<'a> {
     pub kind: &'a EntityType,
+    pub transform: Transform,
     pub motion: &'a Motion,
+    pub ticks: &'a KindTicks,
+    pub in_water: bool,
     pub on_ground: &'a OnGround,
     pub age: &'a Age,
     pub living: Option<&'a Living>,
@@ -75,7 +87,12 @@ pub struct RenderInputs<'a> {
 impl<'a>
     From<(
         &'a EntityType,
-        &'a Motion,
+        (
+            DrawnAtRow<'a>,
+            &'a Motion,
+            &'a KindTicks,
+            Option<&'a InWater>,
+        ),
         &'a OnGround,
         &'a Age,
         Option<&'a Living>,
@@ -94,7 +111,7 @@ impl<'a>
     fn from(
         (
             kind,
-            motion,
+            (drawn_at, motion, ticks, in_water),
             on_ground,
             age,
             living,
@@ -110,7 +127,12 @@ impl<'a>
             warden,
         ): (
             &'a EntityType,
-            &'a Motion,
+            (
+                DrawnAtRow<'a>,
+                &'a Motion,
+                &'a KindTicks,
+                Option<&'a InWater>,
+            ),
             &'a OnGround,
             &'a Age,
             Option<&'a Living>,
@@ -128,7 +150,10 @@ impl<'a>
     ) -> Self {
         Self {
             kind,
+            transform: DrawnAt::from(drawn_at).0,
             motion,
+            ticks,
+            in_water: in_water.is_some_and(|in_water| in_water.0),
             on_ground,
             age,
             living,
@@ -219,11 +244,10 @@ struct LivingFrame {
 impl RenderInputs<'_> {
     fn living_frame(&self, partial_tick: f32, alive: bool) -> LivingFrame {
         let Some(living) = self.living else {
-            let motion = self.motion;
             let yaw = trig::wrap_degrees(trig::alerp(
                 partial_tick,
-                motion.previous.yaw,
-                motion.current.yaw,
+                self.motion.previous.rotation.yaw(),
+                self.transform.rotation.yaw(),
             ));
             return LivingFrame {
                 body_yaw: yaw,
@@ -254,9 +278,13 @@ impl RenderInputs<'_> {
     pub fn frame(&self, partial_tick: f32) -> FrameValues {
         let motion = self.motion;
         let form = self.form;
-        let position = motion.frame_position(partial_tick);
+        let position = motion.frame_position(&self.transform, partial_tick);
         let alive = !self.health.is_dying();
-        let pitch = numeric::lerp(partial_tick, motion.previous.pitch, motion.current.pitch);
+        let pitch = numeric::lerp(
+            partial_tick,
+            motion.previous.rotation.pitch(),
+            self.transform.rotation.pitch(),
+        );
         let LivingFrame {
             body_yaw,
             head_yaw,
@@ -264,8 +292,8 @@ impl RenderInputs<'_> {
             death_ticks,
             hurt_time,
         } = self.living_frame(partial_tick, alive);
-        let eye_height = form.eye_height(*self.kind);
-        let movement = motion.movement();
+        let eye_height = f64::from(entity_size(*self.kind, form, self.ticks).eye_height);
+        let movement = motion.movement(&self.transform);
         let upside_down_sign = if self.flags.upside_down { -1.0 } else { 1.0 };
         let bed = self
             .bed
@@ -288,7 +316,7 @@ impl RenderInputs<'_> {
             position_delta: movement,
             moving: movement.abs().max_element() > MOVING_DISTANCE,
             on_ground: self.on_ground.0,
-            in_water: motion.in_water,
+            in_water: self.in_water,
             upside_down: self.flags.upside_down,
             riding: false,
             has_rider: false,
@@ -318,8 +346,10 @@ impl RenderInputs<'_> {
             bed_y_rotation: bed.and_then(bed_y_rotation).unwrap_or(body_yaw),
             has_bed: bed.is_some(),
             sleep_rotation: if form.pose == Pose::Sleeping {
-                bed.and_then(bed_y_rotation)
-                    .unwrap_or_else(|| self.living.map_or(motion.current.yaw, |held| held.body_yaw))
+                bed.and_then(bed_y_rotation).unwrap_or_else(|| {
+                    self.living
+                        .map_or(self.transform.rotation.yaw(), |held| held.body_yaw)
+                })
             } else {
                 0.0
             },

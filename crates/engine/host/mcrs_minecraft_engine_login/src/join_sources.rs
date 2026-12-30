@@ -11,7 +11,6 @@ use mcrs_minecraft_engine_channel::{JoinPose, JoinPrepared, PrepareJoin, ToDim};
 use mcrs_minecraft_engine_connection::ServerSideConnection;
 use mcrs_minecraft_engine_connection::server_side_connection_event::{Join, Login, LoginRefusal};
 use mcrs_minecraft_engine_dimension::{RunningDimensions, WorldSave};
-use mcrs_minecraft_engine_entity::{Rotation, Transform};
 use mcrs_minecraft_engine_player_flow::PersistedSnapshotExt;
 use mcrs_minecraft_engine_player_state::{
     ClientChatMode, ClientInfo, ClientLocale, ClientViewDistance, PlayerAppearance,
@@ -22,6 +21,7 @@ use mcrs_minecraft_engine_shared::{
     PersistedSnapshot, SavedSpawn, SpawnOverride,
 };
 use mcrs_minecraft_item_registries::registry_names::ListedNames;
+use mcrs_minecraft_motion_state::{Rotation, Transform};
 use mcrs_minecraft_protocol::ConnectionState;
 use mcrs_minecraft_resource::ResourceKeyBuf;
 use mcrs_minecraft_save::{player_dat_path, read_player_dat};
@@ -392,9 +392,9 @@ mod tests {
     }
 
     #[test]
-    fn a_malformed_pos_fails_the_placement_instead_of_taking_the_spawn() {
+    fn a_nan_pos_fails_the_placement_instead_of_taking_the_spawn() {
         let mut snapshot = PersistedSnapshot::default();
-        snapshot.put(&["Pos"], &"here").unwrap();
+        snapshot.put(&["Pos"], &[f64::NAN, 2.0, 3.0]).unwrap();
 
         assert!(join_placement(&snapshot, Some(&spawn()), None).is_err());
     }

@@ -6,6 +6,7 @@ use mcrs_minecraft_engine_section::ColumnPlugin;
 use mcrs_minecraft_engine_tick::{
     CommandSettle, GameTickSystems, SettleSet, TickSet, game_tick_runs,
 };
+use mcrs_minecraft_entity_key::BirthSequences;
 
 use crate::section_membership_plugin::SectionMembershipPlugin;
 
@@ -27,14 +28,12 @@ impl Plugin for DimensionPlugin {
                 .chain(),
         );
         app.configure_sets(FixedUpdate, GameTickSystems.run_if(game_tick_runs));
+        app.init_resource::<BirthSequences>();
         app.init_schedule(CommandSettle);
         app.edit_schedule(CommandSettle, |schedule| {
             schedule.set_executor(SingleThreadedExecutor::new());
         });
-        app.configure_sets(
-            CommandSettle,
-            (SettleSet::Hits, SettleSet::Report, SettleSet::Player).chain(),
-        );
+        app.configure_sets(CommandSettle, (SettleSet::Hits, SettleSet::Report).chain());
         app.add_plugins(TicketPlugin);
         app.add_plugins(ColumnPlugin);
         app.add_plugins(SectionMembershipPlugin);

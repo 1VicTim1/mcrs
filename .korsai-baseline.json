@@ -1283,11 +1283,6 @@
     },
     {
       "rule": "pub-without-workspace-user",
-      "key": "mcrs_minecraft_engine_entity::physics::Rotation::ZERO",
-      "fingerprint": "a9b105c9d25b0e02"
-    },
-    {
-      "rule": "pub-without-workspace-user",
       "key": "mcrs_minecraft_engine_entity_motion::orb_target::OrbTarget::step",
       "fingerprint": "bfc5c502d6da1b97"
     },
@@ -5040,11 +5035,6 @@
       "rule": "unwired-code",
       "key": "mcrs_minecraft_engine_damage::pending_hits::PendingHits::retain",
       "fingerprint": "977c4c1350f2a815"
-    },
-    {
-      "rule": "unwired-code",
-      "key": "mcrs_minecraft_engine_entity::physics::Transform::from_xyz",
-      "fingerprint": "3ec5208c7afd2998"
     },
     {
       "rule": "unwired-code",

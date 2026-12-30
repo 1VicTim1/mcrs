@@ -3,10 +3,11 @@ use bevy_ecs::entity::Entity;
 use bevy_ecs::message::{MessageReader, MessageWriter};
 use bevy_ecs::observer::On;
 use bevy_ecs::query::With;
-use bevy_ecs::system::{Commands, Query};
+use bevy_ecs::system::{Commands, Query, Res};
 use mcrs_minecraft_engine_column_lifecycle::{ColumnTicket, HotTicket};
-use mcrs_minecraft_engine_player_flow::{EnterLevel, TeleportOrdered};
-use mcrs_minecraft_engine_player_state::{Arrival, ArrivalSpot, PlayerRequest};
+use mcrs_minecraft_engine_player_state::{
+    Arrival, ArrivalSpot, DepartureRequests, EnterLevel, EntityTeleported, PlayerRequest,
+};
 
 use crate::prepare_joins::hold_spawn;
 use crate::spawn_site::{ArrivedSpawn, SpawnSite};
@@ -20,14 +21,16 @@ pub(crate) struct SearchedSpawn;
 
 pub(crate) fn search_for_arrivals(mut entries: MessageReader<EnterLevel>, mut commands: Commands) {
     for entry in entries.read() {
-        if entry.arrival.spot == ArrivalSpot::WorldSpawn {
+        if entry.arrival.spot() == ArrivalSpot::WorldSpawn {
             commands.entity(entry.player).try_insert(PendingSpawnSearch);
         }
     }
 }
 
-pub(crate) fn cancel_spawn_search(ordered: On<TeleportOrdered>, mut commands: Commands) {
-    if let Ok(mut player) = commands.get_entity(ordered.player) {
+pub(crate) fn cancel_spawn_search(teleported: On<EntityTeleported>, mut commands: Commands) {
+    if teleported.spot == ArrivalSpot::Exact
+        && let Ok(mut player) = commands.get_entity(teleported.entity)
+    {
         player.try_remove::<PendingSpawnSearch>();
     }
 }
@@ -46,6 +49,7 @@ pub(crate) fn hold_searched_spawn(
 pub(crate) fn finish_spawn_searches(
     players: Query<Entity, With<PendingSpawnSearch>>,
     site: SpawnSite,
+    departures: Option<Res<DepartureRequests>>,
     mut placements: MessageWriter<PlayerRequest>,
     mut commands: Commands,
 ) {
@@ -53,7 +57,12 @@ pub(crate) fn finish_spawn_searches(
     if let ArrivedSpawn::Waiting = arrived {
         return;
     }
-    for player in &players {
+    let departs = |player| {
+        departures
+            .as_ref()
+            .is_some_and(|departures| departures.destination(player).is_some())
+    };
+    for player in players.iter().filter(|&player| !departs(player)) {
         if let ArrivedSpawn::At(spawn) = arrived {
             placements.write(PlayerRequest::place(player, Arrival::absolute(spawn)));
         }

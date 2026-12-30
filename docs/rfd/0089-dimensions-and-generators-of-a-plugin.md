@@ -177,7 +177,7 @@ dimension stay.
 write failed, the answer is the error of the write.
 
 `evict` closes the door first: a player who travels or joins to the dimension goes to the world spawn. Then
-the dimension moves its own players with `ChangeDimensionRequest`. The door stays closed until the
+the dimension orders a `DepartureRequest` for each of its players. The door stays closed until the
 dimension closes. `open` and `open_or_create` answer the error `Evicted` until then. Thus no player can
 enter between `evict` and `close`. `close` with no `evict` counts a player who arrives as a player inside.
 
@@ -508,7 +508,7 @@ commit can change this table.
 - **A spawn for each dimension.** A plugin gives the position when it moves a player.
 - **A dimension type at run time.** The client gets the dimension types at its login.
 - **A copy or a move of a dimension.** No case needs it.
-- **A public way for the host to move a player.** `ChangeDimensionRequest` works inside a dimension only.
+- **A public way for the host to move a player.** `EntityTeleportRequest` works inside a dimension only.
 - **`/locate` for the generator of a plugin.** Only the noise generator fills the seed map.
 
 ## Changes to other documents

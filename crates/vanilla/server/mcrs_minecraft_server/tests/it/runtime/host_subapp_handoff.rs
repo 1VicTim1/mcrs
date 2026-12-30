@@ -12,7 +12,6 @@ use mcrs_minecraft_engine_connection::LoginMode;
 use mcrs_minecraft_engine_connection::ServerSideConnection;
 use mcrs_minecraft_engine_dimension::{RunningDimension, RunningDimensions};
 use mcrs_minecraft_engine_dimensions::{ListedRecipe, RecipeSource, StartList};
-use mcrs_minecraft_engine_entity::Transform;
 use mcrs_minecraft_engine_login::login::LoginPlugin;
 use mcrs_minecraft_engine_login::{ConfigurationStep, LoginState};
 use mcrs_minecraft_engine_player_flow::PersistedSnapshotExt;
@@ -21,6 +20,7 @@ use mcrs_minecraft_engine_session::{
     Place, PlayerSession, PlayerSessionCounter, Session, SessionPlacement,
 };
 use mcrs_minecraft_engine_shared::{GameProfile, InboundPlayerSpawn, PersistedSnapshot};
+use mcrs_minecraft_motion_state::Transform;
 use mcrs_minecraft_player_file_fixtures::test_profile;
 use mcrs_minecraft_protocol::ConnectionState;
 use mcrs_minecraft_protocol::uuid::Uuid;
@@ -274,8 +274,8 @@ fn a_joining_player_enters_its_saved_dimension_or_else_the_overworld() {
 #[test]
 fn a_file_without_a_dimension_keeps_its_position_when_the_spawn_dimension_is_closed() {
     use mcrs_minecraft_engine_dimension::{WorldSave, WorldSource};
-    use mcrs_minecraft_engine_entity::Rotation;
     use mcrs_minecraft_engine_shared::SavedSpawn;
+    use mcrs_minecraft_motion_state::Rotation;
     use mcrs_minecraft_nbt::nbt_tag::{NbtCompound, NbtTag};
     use mcrs_minecraft_save::{PlayerDat, RespawnData, write_player_dat};
 

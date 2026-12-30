@@ -1,16 +1,16 @@
 use bevy_ecs::component::Component;
 use bevy_ecs::entity::Entity;
+use bevy_ecs::resource::Resource;
 use bevy_ecs::system::{Commands, Query, Res, SystemParam};
 use bevy_ecs::world::World;
 use mcrs_minecraft_dimension_key::registry_keys::Dimension;
 use mcrs_minecraft_engine_channel::RoutedDeparture;
 use mcrs_minecraft_engine_dimension::RunningDimensions;
 use mcrs_minecraft_engine_dimensions::DimensionError;
-use mcrs_minecraft_engine_entity::Transform;
 use mcrs_minecraft_engine_player_flow::Departure;
-use mcrs_minecraft_engine_player_state::Arrival;
 use mcrs_minecraft_engine_session::SessionPlacement;
 use mcrs_minecraft_engine_shared::SavedSpawn;
+use mcrs_minecraft_motion_state::Transform;
 use mcrs_minecraft_resource::ResourceKeyBuf;
 
 #[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
@@ -20,7 +20,7 @@ pub enum ClosedDoor {
     Closing,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Resource, Clone, Debug, PartialEq)]
 pub(crate) struct WorldSpawn {
     pub(crate) label: Entity,
     pub(crate) dimension: ResourceKeyBuf<Dimension>,
@@ -67,10 +67,7 @@ pub(crate) fn route(host: &World, source: Entity, mut departure: Departure) -> R
     let door_is_closed = destination.is_some_and(|label| host.get::<ClosedDoor>(label).is_some());
     if door_is_closed && let Some(spawn) = world_spawn(host) {
         departure.to = spawn.dimension;
-        departure.arrival = Arrival {
-            kept: departure.arrival.kept,
-            ..Arrival::at_world_spawn(spawn.transform)
-        };
+        departure.arrival = departure.arrival.sent_to_world_spawn(spawn.transform);
         return RoutedDeparture {
             destination: Some(spawn.label),
             departure,

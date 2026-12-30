@@ -151,6 +151,11 @@ materialization one owner. See the skill `bevy-ecs`.
 - **A block is not an entity and its behaviour is not an object.** Block state
   properties live in dense tables indexed by numeric id; tags are bitsets. No
   `HashMap`, string or `dyn` lookup inside a tick loop.
+- Spawn an entity with a bundle. `#[require]` lists only what the entity cannot exist without. A
+  feature adds its own component; an absent component is the default. Do not write a request message
+  for a spawn.
+- `Transform` of `mcrs_minecraft_motion_state` is only on an entity that is in the world. An entity
+  that the client only draws has `DrawnAt`.
 - **Work is proportional to change, not to population.**
   `Changed<T>` still visits every candidate, so sparse changes over a large
   population take an explicit work queue.
@@ -166,6 +171,8 @@ materialization one owner. See the skill `bevy-ecs`.
 - No allocation in a steady-state tick.
 - Systems are gated by run conditions.
 - State that flips often is a value, not a marker.
+- A request or an event lives in the crate that handles or triggers it, not in the crate of the
+  components that it names.
 - Global mutable state has one writer in the main app and reaches dimension
   sub-apps as a read-only snapshot.
 - A fact that the server and the client both hold is one component in the shared

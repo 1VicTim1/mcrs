@@ -7,10 +7,11 @@ use mcrs_minecraft_client_session::{JoinedGame, LocalPlayer};
 use mcrs_minecraft_client_session_fixtures::{login, spawn_info};
 use mcrs_minecraft_core::{Look, RelativeFlags};
 use mcrs_minecraft_dimension_key::dimension_keys::{OVERWORLD, THE_NETHER};
-use mcrs_minecraft_engine_entity::{Passengers, Riding, Transform, Velocity};
+use mcrs_minecraft_engine_entity::{Passengers, Riding};
 use mcrs_minecraft_entity_type_key::entity_type_keys::EntityType;
 use mcrs_minecraft_entity_visual::{ClientEntity, Living};
 use mcrs_minecraft_game_mode::GameMode;
+use mcrs_minecraft_motion_state::{Transform, Velocity};
 use mcrs_minecraft_player_motion_state::PlayerState;
 use mcrs_minecraft_pose::Pose;
 use mcrs_minecraft_protocol::VarInt;
@@ -27,7 +28,7 @@ use crate::{Client, add_entity};
 
 const OWN: i32 = 7;
 
-fn set_passengers(vehicle: i32, passengers: &[i32]) -> ClientboundSetPassengers {
+pub(crate) fn set_passengers(vehicle: i32, passengers: &[i32]) -> ClientboundSetPassengers {
     ClientboundSetPassengers {
         vehicle: VarInt(vehicle),
         passengers: passengers.iter().copied().map(VarInt).collect(),
@@ -331,7 +332,7 @@ fn a_passenger_ticks_after_its_vehicle_and_takes_its_seat() {
         client.receive(add_entity(2, EntityType::Pig, DVec3::ZERO, 0.0, 0.0));
         client.receive(set_passengers(1, &[2]));
         client.tick();
-        let position = client.inputs(2, |inputs| inputs.motion.current.position);
+        let position = client.inputs(2, |inputs| inputs.transform.translation);
         assert!(
             (position - case.expected).abs().max_element() < 1e-9,
             "{}: {position}",

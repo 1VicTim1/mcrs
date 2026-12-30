@@ -4,13 +4,12 @@ use bevy_ecs::system::Query;
 use bevy_ecs::system::Res;
 use bevy_ecs::system::SystemParam;
 use mcrs_minecraft_collision_shape::Aabb;
-use mcrs_minecraft_engine_entity::Transform;
+use mcrs_minecraft_engine_entity::EntityIndex;
 use mcrs_minecraft_engine_entity_motion::Contacts;
 use mcrs_minecraft_engine_entity_motion::entity_dimensions;
 use mcrs_minecraft_engine_entity_query::NearbyEntities;
 use mcrs_minecraft_engine_health::Health;
 use mcrs_minecraft_engine_mob::AttackTarget;
-use mcrs_minecraft_engine_mob::EntityIndex;
 use mcrs_minecraft_engine_mob_attributes::Attributes;
 use mcrs_minecraft_engine_slots::Slots;
 use mcrs_minecraft_entity_key::EntityUuid;
@@ -18,6 +17,7 @@ use mcrs_minecraft_entity_type_key::entity_type_keys::EntityType;
 use mcrs_minecraft_mob_ai::Candidate;
 use mcrs_minecraft_mob_ai::TargetCandidates;
 use mcrs_minecraft_mob_effect::ActiveEffects;
+use mcrs_minecraft_motion_state::Transform;
 use mcrs_minecraft_pose::Pose;
 
 use crate::ai_players::Players;
@@ -82,7 +82,7 @@ impl AiCandidates<'_, '_> {
             eye_height: size.eye_height,
             state: candidate_state(None, health.is_some_and(Health::has_health)),
             visibility: visibility(pose == Some(&Pose::Crouching), effects, slots),
-            attack_target: target.and_then(|target| target.get()),
+            attack_target: target.map(|target| target.get()),
         })
     }
 }

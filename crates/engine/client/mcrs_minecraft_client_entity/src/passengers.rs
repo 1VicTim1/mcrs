@@ -3,13 +3,14 @@ use glam::DVec3;
 use mcrs_minecraft_client_player::LocalMotion;
 use mcrs_minecraft_client_session::{JoinedGame, LocalPlayer};
 use mcrs_minecraft_engine_bus::GameTime;
-use mcrs_minecraft_engine_entity::{Passengers, Riding, Transform, Velocity};
+use mcrs_minecraft_engine_entity::{Passengers, Riding};
 use mcrs_minecraft_engine_entity_motion::Contacts;
 use mcrs_minecraft_engine_packet_events::Received;
 use mcrs_minecraft_entity_type_key::entity_type_keys::EntityType;
 use mcrs_minecraft_entity_visual::{
-    ClientEntity, EntityFormQuery, KindTicks, Living, Motion, Seat, SeatSlot, SeatVehicle,
+    ClientEntity, EntityFormQuery, KindTicks, Living, Seat, SeatSlot, SeatVehicle,
 };
+use mcrs_minecraft_motion_state::{Transform, Velocity};
 use mcrs_minecraft_player_motion_state::Teleport;
 use mcrs_minecraft_pose::Pose;
 use mcrs_minecraft_protocol_clientbound::clientbound::{
@@ -117,8 +118,7 @@ pub(crate) fn teleport_of(packet: &ClientboundTeleportEntity) -> Teleport {
     Teleport {
         position: packet.position,
         velocity: packet.velocity,
-        yaw: packet.look.yaw,
-        pitch: packet.look.pitch,
+        look: packet.look,
         relative: packet.relatives,
     }
 }
@@ -160,18 +160,21 @@ pub(crate) fn seat_local_player(
         ),
         With<LocalPlayer>,
     >,
-    vehicles: Query<(
-        &EntityType,
-        EntityFormQuery,
-        &KindTicks,
-        Option<&Living>,
-        &Motion,
-        &Passengers,
-    )>,
+    vehicles: Query<
+        (
+            &EntityType,
+            EntityFormQuery,
+            &KindTicks,
+            Option<&Living>,
+            &Transform,
+            &Passengers,
+        ),
+        Without<LocalPlayer>,
+    >,
     game_time: Option<Res<GameTime>>,
 ) {
     let (id, riding, form, mut motion, mut transform) = player.into_inner();
-    let Ok((&vehicle_kind, vehicle_form, ticks, living, vehicle_motion, passengers)) =
+    let Ok((&vehicle_kind, vehicle_form, ticks, living, vehicle_transform, passengers)) =
         vehicles.get(riding.0)
     else {
         return;
@@ -186,7 +189,7 @@ pub(crate) fn seat_local_player(
             ticks: *ticks,
             walk: living.map(|living| &living.walk),
         },
-        &vehicle_motion.current,
+        vehicle_transform,
         game_time.map_or(0, |time| time.0),
     );
     let slot = SeatSlot {

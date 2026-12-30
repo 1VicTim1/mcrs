@@ -22,7 +22,6 @@ use mcrs_minecraft_engine_connection::server_side_connection_event::{Login, Logi
 use mcrs_minecraft_engine_connection::{ConnectionBuffers, ServerSideConnection};
 use mcrs_minecraft_engine_dimension::RunningDimensions;
 use mcrs_minecraft_engine_edge::{forget_departures, receive_dim_lifecycle};
-use mcrs_minecraft_engine_entity::Transform;
 use mcrs_minecraft_engine_login::configuration::ConfigurationStatePlugin;
 use mcrs_minecraft_engine_login::login::LoginPlugin;
 use mcrs_minecraft_engine_login::{ConfigurationStep, LoginState};
@@ -37,6 +36,7 @@ use mcrs_minecraft_engine_tick::BirthClock;
 use mcrs_minecraft_item_registries::registry_names::SetForm;
 use mcrs_minecraft_item_shape::NoNames;
 use mcrs_minecraft_item_shape_codec::write_text;
+use mcrs_minecraft_motion_state::Transform;
 use mcrs_minecraft_network::Peer;
 use mcrs_minecraft_network::ReceivedPacket;
 use mcrs_minecraft_network::{InboundSender, OutboundReceiver};

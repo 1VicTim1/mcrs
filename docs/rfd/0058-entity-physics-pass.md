@@ -116,12 +116,12 @@ request message. This table gives the present writers.
 
 | Component | Crate | Writers on the server | Writers on the client |
 |---|---|---|---|
-| `Transform` | `mcrs_minecraft_engine_entity` | the pass; for a player, the accepted moves, `apply_player_requests`, the restore at the join and each system that moves the player; for another entity, `EntityTeleportRequest` | the receive systems, the passengers, the orb move, the local step |
-| `Velocity` | same | the pass; the knockback of a mob; `EntityTeleportRequest`. A server player does not have it | the receive systems, `tick_velocities`, `stop_passengers`, the local step |
-| `OnGround` | `mcrs_minecraft_motion_state` | the pass; the accepted moves of a player; `EntityTeleportRequest` | the receive systems; the pass, for a simulated entity |
-| `FallDistance` | `mcrs_minecraft_engine_entity` | the pass; the accepted moves, the respawn and the restore of a player | the pass |
+| `Transform` | `mcrs_minecraft_motion_state` | the pass; `EntityTeleportRequest`; for a player, also the accepted moves, `apply_player_requests`, the restore at the join and each system that moves the player | the receive systems, the passengers, the orb move, the local step |
+| `Velocity` | same | the pass; the knockback of a mob; `EntityTeleportRequest`, for a mob. A server player does not have it | the receive systems, `tick_velocities`, `stop_passengers`, the local step |
+| `OnGround` | `mcrs_minecraft_motion_state` | the pass; the accepted moves of a player; `EntityTeleportRequest`; `apply_player_requests`, for the arrival of a teleport | the receive systems; the pass, for a simulated entity |
+| `FallDistance` | `mcrs_minecraft_motion_state` | the pass; the accepted moves, the respawn and the restore of a player | the pass |
 | `Contacts` | `mcrs_minecraft_engine_entity_motion` | the pass | the pass |
-| `BodyRotation` | `mcrs_minecraft_engine_entity` | the pass, with the body turn; `EntityTeleportRequest` | the pass |
+| `BodyRotation` | `mcrs_minecraft_motion_state` | the pass, with the body turn; `EntityTeleportRequest` | the pass |
 | `NoGravity` | `mcrs_minecraft_engine_entity_motion` | the spawn | the spawn, the receive systems |
 
 - The spawn of a body gives each component its start value.
@@ -141,6 +141,48 @@ request message. This table gives the present writers.
 - The motion replication appends a written body to `Movers`, because only it reads the list. One
   system does this for a `Still` body. A second system does this in a frozen game.
 - A writer of `Velocity` does not write the velocity of a `Still` body.
+
+### One teleport request
+
+A teleport of a player and of a mob is one command, `EntityTeleportRequest` of
+`mcrs_minecraft_engine_player_state`. This supersedes `PlayerTeleportChange` and the teleport
+request that refused a player.
+
+- The request triggers `EntityTeleportChange` before the move. An observer cancels the move or
+  changes its destination.
+- What the observers queued applies before the move. The request then reads the entity again. An
+  entity that is gone gives a refusal and no `EntityTeleported`.
+- An observer can queue a second teleport of the same entity. That teleport completes first and has
+  its own event. The place in the event of the first request is then the place of the second
+  teleport, not the place before the request.
+- Each completed move triggers `EntityTeleported` one time. It carries the place that the entity
+  left, and the `spot` of the arrival. With `ArrivalSpot::WorldSpawn` the place is not final: the
+  search for the ground of the world spawn can follow. A move that is refused, cancelled or lost has no such event.
+- For a mob and for a player that stays, `EntityTeleported` occurs inside the request. The
+  components have their new values, and the position packet is in the queue. When a level entry or a
+  level load waits for the player, the event occurs at the placement that completes it.
+- For a player that changes dimension, `EntityTeleported` occurs only in the new dimension. It
+  occurs after the placement and the position packet. The old place crosses in the arrival.
+- A join, a respawn, a repeat of a position packet and a movement correction trigger neither event.
+- A mob does not change dimension (CMD-TP-023).
+- The request sets the on-ground flag of a player (CMD-TP-024). For a player that changes
+  dimension, the new dimension sets it.
+- One function places a player, for the request and for `apply_player_requests`.
+- The last order for the place of a player wins. The request itself replaces what waits, before it
+  triggers `EntityTeleported`. Thus a placement that an observer of the event writes stays.
+- A teleport discards a plain placement that waits for the player. It takes over a level entry, or a
+  placement that starts a level load. The teleport gives the place. The replaced order gives
+  the kept data and the place that the player left. The player then moves one time, at that entry,
+  with one position packet and one `EntityTeleported`.
+- `engine_player_state` owns the queues of the placements, the level entries and the departures.
+- `DepartureRequests` alone holds the destination of a player that leaves. A respawn in another
+  dimension is an order there. A later teleport takes it over: the client gets one respawn packet
+  with the kept data of the respawn, and the player appears at the place of the teleport. When that
+  place is in the present dimension, the departure becomes a level entry of that dimension.
+- The fields of `Arrival` are private. Its constructors take the resolved transform and the
+  relative step, so that the packet and the server agree.
+- A later portal uses this request. This supersedes `ChangeDimensionRequest` and its cause.
+  It also supersedes `RespawnDepartureRequest`.
 
 ## Design
 
@@ -172,6 +214,10 @@ request message. This table gives the present writers.
 - A system whose population always has `Attributes` reads it as a required term of its query. It
   uses no default for an entity without `Attributes`. Open question 13 lists the readers that are
   not checked.
+- Superseded: a spawn does not compare a start with the motion row. An observer of the kind of the
+  entity adds the motion components that the type needs and that the caller did not give. See
+  [RFD 67](0067-plugin-owned-entities.md), "A spawn is a bundle". The old text of this item and of
+  the next one follows.
 - The start of a body has two types. `LivingStart` holds the orientation and the gait, and
   `LifelessStart` does not. `spawn_motion` and `spawn_server_entity` compare the start with the motion
   row of the entity type. On a mismatch they insert nothing and return a `BodyStartError`.
@@ -218,7 +264,7 @@ temporal fact. A command is truth with one source.
 | the timer work list | same | the apply of the hits, `apply_health_requests` and the insert hook of `HurtTimers` add; the count systems remove | materialized |
 | the immunity table by entity type | same | one system, when the registries change | materialized derived |
 | `Attributes` (holds `AttributeInstances`) | `mcrs_minecraft_engine_mob_attributes` | `apply_attribute_edit` | truth |
-| `TeleportSync`, `PlayerSprinting` | `mcrs_minecraft_engine_player_state` | the packet observers; `apply_player_requests`; `teleport` | truth |
+| `TeleportSync`, `PlayerSprinting` | `mcrs_minecraft_engine_player_state` | the packet observers; `apply_player_requests`; for `TeleportSync`, `EntityTeleportRequest` | truth |
 | `EntityUuid`, `EntityType` | the key crates | only the spawner | truth, fixed at the spawn |
 | `Steering` | `mcrs_minecraft_motion_state` | `decay_steering`, then `navigate_mobs` or `search_paths` for a mob with a `Navigation`, or a system in `MobSet::Order` or `MobSet::Override` for a mob without one | command |
 | `Navigation` | `mcrs_minecraft_mob_control` | the orders: the mind in `think_mobs<A>`, then each system in `MobSet::Order` and `MobSet::Override`; the result: `navigate_mobs` and `search_paths` | truth; the order is a command |
@@ -248,7 +294,8 @@ These values are derived at each read, and no component holds them:
 - The step test `ticked` over `Ref<Age>`.
 
 These are temporal facts, which are messages: `Damaged`, `Died`, `AttributeChanged`,
-`EntityDamaged` on the client, `MobSpawned`, `MobSwung`, and `StepFact` with its feature.
+`EntityDamaged` on the client, and `StepFact` with its feature. An observer of `Add<Mob>` sees a new
+mob, so no message reports it.
 
 These are requests: the hit lists `PendingHits` and `CommandHits`, the player request and the
 health request. `BodyRequest` and the local request are superseded. `AttributeEdit` is an event: its
@@ -438,9 +485,10 @@ order. The push step puts its crowd candidates in `CrowdCandidates`.
 - A command handler reads the world and puts its effects in the outbox of the command. An effect
   pushes a hit or sends a request. It writes no owned component.
 - After a command whose outbox had an effect, `settle` runs `CommandSettle` one time.
-- Each owner adds its call point system to `CommandSettle`: the hits, then the body and player
-  requests. So each kind of request keeps one apply function. The body requests are superseded. An `AttributeEdit`
-  and an `EffectEdit` need no call point, because they apply at once.
+- Each owner adds its call point system to `CommandSettle`: the hits, then their reports. So each
+  kind of request keeps one apply function. An `AttributeEdit`, an `EffectEdit` and an
+  `EntityTeleportRequest` need no call point, because they apply at once. **Superseded**: the body
+  requests and the player requests had a call point.
 - The run applies only `CommandHits`, in the order of the pushes. The hits of an attack packet
   stay in `PendingHits` for the packet phase.
 - The run drains each request message, also one that another system sent after the last call
@@ -550,7 +598,8 @@ motion facts of an entity type. It gives the row at each step, and no component 
 - The table gives no row for a player. On the client, a separate gate selects the types that the
   client steps.
 - The table is not in `mcrs_minecraft_motion_state`. That crate builds without std, and the type
-  data crate needs std.
+  data crate needs std. (Superseded: that crate uses std, because it holds `Rotation`, the
+  limited form of `Look`, and the crate of `Look` needs std.)
 - The zombie and the armor stand have no row in the type data table. Their motion rows hold
   their dimensions until the type data table has rows for them.
 - Each kind has one owner of its lifetime. `age_items` of `mcrs_minecraft_vanilla_item_entity`
@@ -736,7 +785,7 @@ A host changes the motion through the data of the game, not through a parallel m
 | the mind and the path costs of a mob type | a `KindMindPlugin` for the kind marker. For a kind without one, `set_default_mind` from an own observer. For a vanilla mob, disable its plugin or use `set_mind` |
 | a position | a teleport request or an insert of `Transform`. The body request is superseded |
 | a velocity, the on-ground flag, `NoGravity`, an impulse, a knockback, a rotation | a write of the component |
-| a teleport of an entity that is not a player | the command `EntityTeleportRequest`; an observer of `EntityTeleportChange` cancels it or changes its destination `to` |
+| a teleport of a player or a mob | the command `EntityTeleportRequest`; an observer of `EntityTeleportChange` cancels it or changes its destination `to`; an observer of `EntityTeleported` acts after it. The request for a mob alone is superseded |
 | the move rules of a player (#1295) | the command `MoveRules` |
 | a hit | the push function of the hit list, and a filter in the filter set of its apply point |
 
@@ -958,3 +1007,7 @@ while the grid exists.
 2026-12-28: the section links are the one spatial index of entities. This supersedes the body grid,
 the rebuild and the part of RFD 84 about the grid. The sections "The push neighbours" and "The
 merge of dropped items" give the design.
+
+2026-12-30: one request moves a player and a mob. This supersedes the request for a mob alone, the
+separate event of a player and the call point of the player requests. Section "One teleport
+request" gives the design.

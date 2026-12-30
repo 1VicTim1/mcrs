@@ -2,10 +2,9 @@ use bevy_app::{App, Plugin};
 use bevy_ecs::component::Component;
 use bevy_ecs::entity::Entity;
 use bevy_ecs::lifecycle::Remove;
-use bevy_ecs::message::MessageWriter;
 use bevy_ecs::observer::On;
 use bevy_ecs::query::With;
-use bevy_ecs::system::{EntityCommands, Query, Res, Single};
+use bevy_ecs::system::{Commands, EntityCommands, Query, Res, Single};
 use bevy_log::info;
 use glam::DVec3;
 use mcrs_minecraft_biome::source::{BiomeSource, MultiNoiseBiomeSource};
@@ -19,11 +18,11 @@ use mcrs_minecraft_engine_dimension::{AddDimensionPlugins, Dimension as Dimensio
 use mcrs_minecraft_engine_dimensions::{
     DimensionAnswer, DimensionStorage, DimensionTemplate, Dimensions, OpenAtStart,
 };
-use mcrs_minecraft_engine_entity::{
-    ChangeDimensionRequest, DimensionChangeCause, Player, Transform,
-};
+use mcrs_minecraft_engine_entity::Player;
 use mcrs_minecraft_engine_generation::GeneratorAppExt;
+use mcrs_minecraft_engine_player_state::EntityTeleportRequest;
 use mcrs_minecraft_engine_session::{DimPlayerIndex, PlayerSession};
+use mcrs_minecraft_motion_state::Transform;
 use mcrs_minecraft_random::WorldSeed;
 use mcrs_minecraft_registries::{CurrentRegistries, Registries, ResolveError, Resolver};
 use mcrs_minecraft_resource::{ResourceKeyBuf, ResourceLocation, ResourceLocationBuf};
@@ -103,7 +102,7 @@ fn enter_island(
     answer: On<DimensionAnswer>,
     visitors: Query<&Visitor>,
     players: Res<DimPlayerIndex>,
-    mut changes: MessageWriter<ChangeDimensionRequest>,
+    mut commands: Commands,
 ) {
     if answer.result.is_err() {
         return;
@@ -114,14 +113,13 @@ fn enter_island(
         .ok()
         .and_then(|visitor| players.0.get(&visitor.0));
     if let Some(&player) = player {
-        changes.write(ChangeDimensionRequest {
-            player,
-            to: answer.key.clone(),
-            transform: Transform {
-                translation: DVec3::new(0.5, f64::from(TOP) + 1.0, 0.5),
-                ..Transform::IDENTITY
-            },
-            cause: DimensionChangeCause::Travel,
+        let top = Transform {
+            translation: DVec3::new(0.5, f64::from(TOP) + 1.0, 0.5),
+            ..Transform::IDENTITY
+        };
+        commands.queue(EntityTeleportRequest {
+            dimension: Some(answer.key.clone()),
+            ..EntityTeleportRequest::to(player, top)
         });
     }
 }

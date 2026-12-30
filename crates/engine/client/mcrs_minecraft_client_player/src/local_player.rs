@@ -1,7 +1,7 @@
 use bevy::math::DVec3;
 use bevy::prelude::*;
-use mcrs_minecraft_engine_entity::Rotation;
 use mcrs_minecraft_entity_visual::Living;
+use mcrs_minecraft_motion_state::Rotation;
 
 use crate::movement_input::MovementInput;
 
@@ -66,10 +66,7 @@ impl LastSentMovement {
 }
 
 #[derive(Resource, Clone, Copy)]
-pub struct LookOverride {
-    pub yaw: f32,
-    pub pitch: f32,
-}
+pub struct LookOverride(pub Rotation);
 
 #[derive(Resource, Clone, Copy)]
 pub struct PositionOverride(pub DVec3);

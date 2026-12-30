@@ -1,6 +1,7 @@
 use std::collections::HashSet;
 
 use bevy::ecs::query::QueryItem;
+use bevy::math::DVec3;
 use bevy::prelude::*;
 use mcrs_minecraft_entity_animation::{
     EntityAnimation, EntityProperties, Pose, QuerySource, ScopeRate,
@@ -8,19 +9,20 @@ use mcrs_minecraft_entity_animation::{
 use mcrs_minecraft_entity_type_key::entity_type_keys::EntityType;
 use mcrs_minecraft_entity_value::{CustomName, OnFire, ShownHealth};
 use mcrs_minecraft_entity_visual::{
-    ClientEntity, Equipment, EquippableAsset, HURT_TICKS, Living, Motion, PlayerPoseTicks, TickRun,
-    walk::WalkFrame,
+    ClientEntity, DrawnAt, DrawnAtChanged, DrawnAtQuery, DrawnAtRow, EntityForm, EntityFormQuery,
+    EntityFormRow, Equipment, EquippableAsset, HURT_TICKS, KindData, KindTicks, Living, Motion,
+    PlayerPoseTicks, TickRun, entity_box, walk::WalkFrame,
 };
 use mcrs_minecraft_entity_visual_frame::{
-    ArmSwing, EntityLight, FrameValues, RenderInputs, RenderInputsQuery, RenderStateChanged,
-    SleepingBed, TickVelocity, WardenEvents, draws_fire, is_upside_down,
+    ArmSwing, EntityLight, FrameValues, InWater, RenderInputs, RenderInputsQuery,
+    RenderStateChanged, SleepingBed, TickVelocity, WardenEvents, draws_fire, is_upside_down,
 };
 use mcrs_minecraft_item_equipment::EquipmentSlot;
 use mcrs_minecraft_item_equipment::Equippable;
 use mcrs_minecraft_item_shape::Holds;
 use mcrs_minecraft_item_stack::{Count, ItemTemplate, Kind};
 use mcrs_minecraft_item_table::{ItemTable, StackWithTable};
-use mcrs_minecraft_motion_state::{Age, OnGround};
+use mcrs_minecraft_motion_state::{Age, OnGround, Rotation};
 use mcrs_minecraft_pose::Pose as DataPose;
 use mcrs_minecraft_render_controller::{RenderQuery, TextureChoice};
 use mcrs_molang::{Value, string_hash};
@@ -75,6 +77,8 @@ pub(crate) struct EntityVm {
 }
 
 const MOVEMENT_MARGIN: f32 = 0.25;
+const BOX_MARGIN: f64 = 0.5;
+const EMPTY_BOX_REACH: DVec3 = DVec3::splat(2.0);
 const BURIED_WARDEN_REACH: Vec3 = Vec3::new(3.25, 5.0, 3.25);
 const NEVER_HURT: f32 = -1.0e9;
 
@@ -163,7 +167,7 @@ struct Facing {
 }
 
 impl Facing {
-    fn of(motion: &Motion, living: Option<&Living>, dying: bool, frame: Option<f32>) -> Self {
+    fn of(rotation: Rotation, living: Option<&Living>, dying: bool, frame: Option<f32>) -> Self {
         match living {
             Some(living) => {
                 let (body_yaw, head_yaw) =
@@ -189,8 +193,8 @@ impl Facing {
                 }
             }
             None => Self {
-                body_yaw: motion.current.yaw,
-                head_yaw: motion.current.yaw,
+                body_yaw: rotation.yaw(),
+                head_yaw: rotation.yaw(),
                 ..Self::default()
             },
         }
@@ -200,10 +204,14 @@ impl Facing {
 type TickInputs = (
     Ref<'static, EntitySlot>,
     &'static EntityType,
-    &'static Motion,
+    DrawnAtQuery,
     &'static Age,
     Option<&'static Living>,
-    (Option<&'static ShownHealth>, Option<&'static DataPose>),
+    (
+        Option<&'static ShownHealth>,
+        EntityFormQuery,
+        &'static KindTicks,
+    ),
     (Option<&'static OnFire>, Option<&'static CustomName>),
     Option<&'static EntityLight>,
     Option<&'static EntityViews>,
@@ -213,9 +221,11 @@ type TickInputs = (
 
 type TickChanged = Or<(
     Changed<TickRun>,
-    Changed<Motion>,
+    DrawnAtChanged,
     Changed<Living>,
     Changed<Age>,
+    Changed<KindData>,
+    Changed<KindTicks>,
     RenderStateChanged,
     Changed<EntityLight>,
     Changed<EntityViews>,
@@ -231,17 +241,40 @@ fn extra_culling_radius(kind: EntityType, pose: DataPose) -> f32 {
     }
 }
 
+fn grown_box_radius(kind: EntityType, form: EntityForm, ticks: &KindTicks) -> f32 {
+    let size = entity_box(kind, form, ticks, DVec3::ZERO);
+    let extent = size.max - size.min;
+    let farthest_corner = if extent.cmpgt(DVec3::ZERO).all() {
+        size.min.abs().max(size.max.abs()) + BOX_MARGIN
+    } else {
+        EMPTY_BOX_REACH
+    };
+    farthest_corner.length() as f32
+}
+
 fn write_entity_tick(
     clock: EntityClock,
     assets: &EntityAssets,
     arena: &mut SlotArena,
-    (slot, &kind, motion, age, living, (health, pose), (on_fire, name), light, views, posed, run): (
+    (
+        slot,
+        &kind,
+        drawn_at,
+        age,
+        living,
+        (health, form, ticks),
+        (on_fire, name),
+        light,
+        views,
+        posed,
+        run,
+    ): (
         Ref<EntitySlot>,
         &EntityType,
-        &Motion,
+        DrawnAtRow<'_>,
         &Age,
         Option<&Living>,
-        (Option<&ShownHealth>, Option<&DataPose>),
+        (Option<&ShownHealth>, EntityFormRow, &KindTicks),
         (Option<&OnFire>, Option<&CustomName>),
         Option<&EntityLight>,
         Option<&EntityViews>,
@@ -249,15 +282,16 @@ fn write_entity_tick(
         &TickRun,
     ),
 ) {
-    let position = motion.current.position;
+    let DrawnAt(transform) = drawn_at.into();
+    let position = transform.translation;
     let block = position.floor();
     let fraction = ((position - block) * 65536.0)
         .as_uvec3()
         .min(glam::UVec3::splat(65535));
     let dying = health.copied().unwrap_or_default().is_dying();
     let frame = posed.then(|| run.partial_tick(clock.partial_tick));
-    let facing = Facing::of(motion, living, dying, frame);
-    let pitch = (motion.current.pitch / 180.0 * 32767.0)
+    let facing = Facing::of(transform.rotation, living, dying, frame);
+    let pitch = (transform.rotation.pitch() / 180.0 * 32767.0)
         .round()
         .clamp(-32767.0, 32767.0) as i16;
     let block = block.as_ivec3();
@@ -282,17 +316,15 @@ fn write_entity_tick(
     let Some(mut state) = arena.state(slot.slot).copied() else {
         return;
     };
-    let radius = assets
-        .radii
+    let form = EntityForm::from(form);
+    let bounds_radius = assets
+        .bounds_radii
         .get(usize::from(slot.definition))
         .copied()
         .unwrap_or(1.0)
-        .max(extra_culling_radius(
-            kind,
-            pose.copied().unwrap_or_default(),
-        ))
-        * state.drawn_scale()
-        + MOVEMENT_MARGIN;
+        .max(extra_culling_radius(kind, form.pose))
+        * state.drawn_scale();
+    let radius = bounds_radius.max(grown_box_radius(kind, form, ticks)) + MOVEMENT_MARGIN;
     let death_time = living.map_or(0, |living| living.death_time);
     arena.write_cull(
         slot.slot,
@@ -631,7 +663,13 @@ type InputRows = (
 type InputChanged = Or<(
     Added<EntitySlot>,
     Changed<TickRun>,
-    Or<(Changed<Motion>, Changed<OnGround>, RenderStateChanged)>,
+    Or<(
+        DrawnAtChanged,
+        Changed<Motion>,
+        Changed<InWater>,
+        Changed<OnGround>,
+        RenderStateChanged,
+    )>,
     Changed<Age>,
     Changed<Living>,
     Changed<Equipment>,
@@ -791,8 +829,8 @@ mod tests {
         Baby, EntityScale, FallFlying, Invisible, PlayerSprinting, ShiftKey, SpinAttacking,
         Swimming, UsingItem,
     };
-    use mcrs_minecraft_entity_visual::Placement;
     use mcrs_minecraft_item::Text;
+    use mcrs_minecraft_motion_state::Transform as PhysicsTransform;
     use mcrs_minecraft_pose::Pose;
 
     #[test]
@@ -822,8 +860,8 @@ mod tests {
 
         app.world_mut().resource_mut::<SlotArena>().take_upload();
         for entity in [world, figure] {
-            let mut motion = app.world_mut().get_mut::<Motion>(entity).unwrap();
-            motion.current.position.x += 1.0;
+            let mut transform = app.world_mut().get_mut::<PhysicsTransform>(entity).unwrap();
+            transform.translation.x += 1.0;
         }
         app.update();
         let upload = app.world_mut().resource_mut::<SlotArena>().take_upload();
@@ -1123,6 +1161,46 @@ mod tests {
     }
 
     #[test]
+    fn ceren_vis_002_the_cull_sphere_holds_the_grown_box_of_the_state() {
+        let radius = |kind: EntityType, state: Option<KindData>, scale: f64| {
+            let pack = EntityPack::corpus().unwrap().clone();
+            let mut app = test_app(pack);
+            let entity = app
+                .world_mut()
+                .spawn((living_entity(EntityType::Pig), EntityScale(scale)))
+                .id();
+            app.update();
+            let mut spawned = app.world_mut().entity_mut(entity);
+            spawned.insert(kind);
+            if let Some(state) = state {
+                spawned.insert(state);
+            }
+            write_everything(&mut app, entity);
+            app.update();
+            records(&app, entity).0.radius
+        };
+        let reach = |half_width: f32, height: f32| {
+            Vec3::new(half_width + 0.5, height + 0.5, half_width + 0.5).length()
+        };
+        for (kind, state, scale, reached) in [
+            (
+                EntityType::Slime,
+                Some(KindData::Size(8)),
+                1.0,
+                reach(2.08, 4.16),
+            ),
+            (EntityType::Ghast, None, 1.0, reach(2.0, 4.0)),
+            (EntityType::Ghast, None, 2.0, reach(4.0, 8.0)),
+        ] {
+            assert_eq!(
+                radius(kind, state, scale),
+                f16_up(reached + MOVEMENT_MARGIN),
+                "{kind:?} {state:?} {scale}"
+            );
+        }
+    }
+
+    #[test]
     fn a_frame_posed_entity_turns_and_walks_by_the_partial_tick_of_its_run() {
         let mut living = Living {
             previous_body_yaw: 10.0,
@@ -1194,7 +1272,7 @@ mod tests {
     #[test]
     fn a_value_that_changes_alone_leaves_the_records_of_a_full_rewrite() {
         let upside_down = CustomName(Some(Text::text("Grumm")));
-        let look_down = Placement::new(glam::DVec3::ZERO, 0.0, 30.0);
+        let look_down = PhysicsTransform::default().with_rotation(Rotation::new(0.0, 30.0));
         let mut walking = Living::default();
         walking.walk.speed.current = 0.4;
         let cases: [(&str, &str, &dyn Fn(&mut EntityWorldMut)); 13] = [
@@ -1245,7 +1323,11 @@ mod tests {
                 let entity = app
                     .world_mut()
                     .spawn((living_entity(EntityType::Pig), TickRun::Stopped))
-                    .insert((Motion::new(look_down, look_down.position), walking.clone()))
+                    .insert((
+                        look_down,
+                        Motion::new(look_down, look_down.translation),
+                        walking.clone(),
+                    ))
                     .id();
                 settled_upload(&mut app);
 

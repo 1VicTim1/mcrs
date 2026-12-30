@@ -7,7 +7,8 @@ use mcrs_minecraft_collision_shape::Aabb;
 use mcrs_minecraft_core::{Direction, Rotation};
 use mcrs_minecraft_entity_type_key::entity_type_keys::EntityType;
 use mcrs_minecraft_entity_value::Sitting;
-use mcrs_minecraft_entity_visual::{EntityForm, EntityFormQuery, Motion};
+use mcrs_minecraft_entity_visual::{EntityFormQuery, KindTicks, entity_box};
+use mcrs_minecraft_motion_state::Transform;
 use mcrs_voxel::{BlockPos, BlockStateId};
 
 use crate::frame_target::FrameTargetSystems;
@@ -59,8 +60,8 @@ fn index_spectator_blocks(blocks: Res<Blocks>, mut table: ResMut<SpectatorBlocks
 
 type Cats = (
     &'static EntityType,
-    EntityFormQuery,
-    &'static Motion,
+    (EntityFormQuery, &'static KindTicks),
+    &'static Transform,
     &'static Sitting,
 );
 
@@ -137,14 +138,12 @@ impl SpectatorBlocks {
 fn sitting_cat_in_box_above(cats: &Query<Cats>, pos: BlockPos) -> bool {
     let above = DVec3::new(f64::from(pos.x), f64::from(pos.y + 1), f64::from(pos.z));
     let lid_box = Aabb::new(above, above + DVec3::ONE);
-    cats.iter().any(|(&kind, form, motion, sitting)| {
-        kind == EntityType::Cat
-            && sitting.0
-            && EntityForm::from(form).dimensions(kind).is_some_and(|size| {
-                Aabb::of_entity(motion.current.position, size.width, size.height)
-                    .intersects(&lid_box)
-            })
-    })
+    cats.iter()
+        .any(|(&kind, (form, ticks), transform, sitting)| {
+            kind == EntityType::Cat
+                && sitting.0
+                && entity_box(kind, form.into(), ticks, transform.translation).intersects(&lid_box)
+        })
 }
 
 fn lid_blocked(
@@ -210,7 +209,6 @@ fn state_role(
 #[cfg(test)]
 mod tests {
     use bevy::ecs::system::RunSystemOnce;
-    use mcrs_minecraft_entity_visual::Placement;
     use mcrs_minecraft_registry_fixtures::{block_state, test_corpus};
 
     use super::*;
@@ -394,7 +392,7 @@ mod tests {
                 },
                 EntityType::Cat,
                 Sitting(sitting),
-                Motion::new(Placement::new(position, 0.0, 0.0), DVec3::ZERO),
+                Transform::from_translation(position),
             ));
             let found = world
                 .run_system_once(move |cats: Query<Cats>| sitting_cat_in_box_above(&cats, lid))

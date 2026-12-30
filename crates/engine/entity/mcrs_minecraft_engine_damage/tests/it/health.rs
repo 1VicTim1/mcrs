@@ -4,7 +4,7 @@ use bevy_ecs::message::Messages;
 use bevy_ecs::schedule::IntoScheduleConfigs;
 use glam::DVec3;
 use mcrs_minecraft_engine_damage::PendingHits;
-use mcrs_minecraft_engine_entity::{Player, Transform};
+use mcrs_minecraft_engine_entity::Player;
 use mcrs_minecraft_engine_health::{
     Died, Dying, Health, HealthRequestPlugin, HitRecord, HurtTimers,
 };
@@ -12,6 +12,7 @@ use mcrs_minecraft_engine_tick::{
     CommandSettle, GamePause, GameTickSystems, PaceEdit, TickPace, game_tick_runs,
 };
 use mcrs_minecraft_entity_key::{EntityUuid, WriterKey};
+use mcrs_minecraft_motion_state::Transform;
 
 use crate::scene;
 use crate::scene::ANY_DAMAGE;
@@ -148,7 +149,7 @@ fn a_frozen_tick_counts_only_a_player_and_a_paused_game_counts_no_one() {
 #[test]
 fn an_entity_without_motion_state_takes_hits_and_dies_at_the_position_of_the_hit_entry() {
     let mut app = scene::app(Executor::Single);
-    let transform = Transform::from_xyz(3.5, 70.0, -2.5);
+    let transform = Transform::from_translation(DVec3::new(3.5, 70.0, -2.5));
     let player = app
         .world_mut()
         .spawn((EntityUuid::from_u128(7), transform))

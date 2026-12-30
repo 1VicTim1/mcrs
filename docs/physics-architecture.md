@@ -291,7 +291,9 @@ impl EntityUuid {
 The birth inputs of two new UUIDs never repeat in one server: the dimension key separates the
 dimensions, and a command runs in the world of the dimension of its source block. A spawn with a given UUID is refused when
 an entity of the world that applies it has that UUID. Thus two entities of one world never compare
-equal (PHY-CMP-024). `EntityBirths` in `mcrs_minecraft_engine` reads the inputs of a world. A UUID from a save, a load or a
+equal (PHY-CMP-024). `EntityBirths` in `mcrs_minecraft_engine_dimension` reads the inputs of a world and
+numbers each birth. The resource `BirthSequences` holds one counter for each source, so an item and a
+falling block of one block in one tick get two UUIDs. A UUID from a save, a load or a
 summon `UUID` stays as it is. The phase offset of PHY-CMP-016 is the two lowest bits of the UUID,
 so the save does not keep it.
 
@@ -542,14 +544,19 @@ world and the kernel tables to the pass. After `MotionSteps`, the plugin replace
 A plugin adds a kind in these steps:
 
 1. Spawn the entity with an entity type for which `motion_row` gives a `MotionRow`. On a server,
-   spawn it with `spawn_server_entity`, which also inserts the `EntityUuid` and the `EntityType`. On a
-   client, give it motion with `insert_motion` and the type; the pass reads the `EntityType` of the
-   entity. Give a `BodyStart`. The row of the type decides the components: only a type that
+   spawn a bundle with the `EntityUuid`, the `EntityType` and the `Transform`. Then call
+   `insert_missing_motion` from an observer of the marker of the kind. It adds the motion components
+   that the caller did not give. On a client, give it motion with `insert_motion`, the type and a
+   `BodyStart`. The pass reads the `EntityType` of the entity. The row of the type decides the
+   components: only a type that
    `moves_as_living` gets `Gait` and `BodyRotation`.
    An entity that gets them through commands before `MotionPass` moves in the same tick.
-2. Add an `Appearance` when viewers see the kind. In `MotionRelease`, before the motion steps, the
-   replication plugin gives a `MotionId` to each entity with an `Appearance`. An entity without an
-   `Appearance` moves, and no viewer sees it.
+2. Add an `Appearance` when viewers see the kind. The order of the `Appearance` and the motion
+   components is free. The replication plugin gives the entity a `MotionId` when it has both the
+   `Appearance` and `Contacts`, so the entities of one tick get their ids in the order of the
+   commands. In `MotionRelease`, before the
+   motion steps, the plugin takes the state for the spawn. An entity without an `Appearance` moves,
+   and no viewer sees it.
 3. To see an entity before it moves, insert a `MotionHold` and remove it in `MotionRelease`.
 4. Read the result after `MotionPass`. `StepOutcome` holds the start position, the collision flags
    and the outcome of the kernel, for example a landing. `Movers` lists the entities whose motion

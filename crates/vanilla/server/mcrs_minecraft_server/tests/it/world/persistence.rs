@@ -22,9 +22,7 @@ use mcrs_minecraft_engine_channel::{ShutdownRequest, ToDim};
 use mcrs_minecraft_engine_connection::ServerSideConnection;
 use mcrs_minecraft_engine_dimension::{AddDimensionPlugins, WorldSave, WorldSource};
 use mcrs_minecraft_engine_dimensions::DimensionAction;
-use mcrs_minecraft_engine_entity::{
-    ChangeDimensionRequest, DimensionChangeCause, Player, Transform,
-};
+use mcrs_minecraft_engine_entity::Player;
 use mcrs_minecraft_engine_login::configuration::ConfigurationStatePlugin;
 use mcrs_minecraft_engine_player_flow::UnreadablePlayerDat;
 use mcrs_minecraft_engine_section::{BlockEntity, SectionIndex, SectionStage};
@@ -37,6 +35,7 @@ use mcrs_minecraft_engine_shared::{
 };
 use mcrs_minecraft_engine_slots::Slots;
 use mcrs_minecraft_engine_world::WorldPlacement;
+use mcrs_minecraft_motion_state::Transform;
 use mcrs_minecraft_nbt::nbt_tag::{NbtCompound, NbtTag};
 use mcrs_minecraft_profile::ProfileProperties;
 use mcrs_minecraft_protocol::uuid::Uuid;
@@ -383,14 +382,7 @@ fn an_inventory_crosses_a_dimension_change() {
     assert_eq!(world.get::<Slots>(player).unwrap().occupied().count(), 2);
 
     let transform = *world.get::<Transform>(player).unwrap();
-    world
-        .resource_mut::<Messages<ChangeDimensionRequest>>()
-        .write(ChangeDimensionRequest {
-            player,
-            to: "minecraft:the_end".parse().unwrap(),
-            transform,
-            cause: DimensionChangeCause::Travel,
-        });
+    host_app::travel(world, player, "minecraft:the_end", transform);
     server.ticks_all(3);
 
     let arrived = server
@@ -455,14 +447,7 @@ fn a_dimension_change_and_a_leave_capture_the_player_with_their_cause() {
     let player = server.player(anchor);
     let world = server.world_in(overworld);
     let transform = *world.get::<Transform>(player).unwrap();
-    world
-        .resource_mut::<Messages<ChangeDimensionRequest>>()
-        .write(ChangeDimensionRequest {
-            player,
-            to: "minecraft:the_end".parse().unwrap(),
-            transform,
-            cause: DimensionChangeCause::Travel,
-        });
+    host_app::travel(world, player, "minecraft:the_end", transform);
     server.ticks_all(3);
     assert!(server.player_in(end, anchor).is_some());
 
@@ -582,14 +567,7 @@ fn a_component_registered_on_the_host_comes_from_the_player_file_and_crosses_dim
     assert_eq!(world.get::<Score>(player), Some(&Score(42)));
 
     let transform = *world.get::<Transform>(player).unwrap();
-    world
-        .resource_mut::<Messages<ChangeDimensionRequest>>()
-        .write(ChangeDimensionRequest {
-            player,
-            to: "minecraft:the_end".parse().unwrap(),
-            transform,
-            cause: DimensionChangeCause::Travel,
-        });
+    host_app::travel(world, player, "minecraft:the_end", transform);
     server.ticks_all(3);
 
     let arrived = server

@@ -3,7 +3,7 @@ use mcrs_minecraft_client_player::{
     LocalMotion, LocalPlayerAvatar, LocalPlayerTick, PreviousPosition,
 };
 use mcrs_minecraft_client_session::{InSession, LocalPlayer, LocalPlayerSpawned};
-use mcrs_minecraft_engine_entity::{Riding, Transform as PhysicsTransform};
+use mcrs_minecraft_engine_entity::Riding;
 use mcrs_minecraft_engine_entity_visual::{
     CameraEntity, CameraMode, HostOf, HostTick, host_living_entity,
 };
@@ -13,9 +13,10 @@ use mcrs_minecraft_entity_type_key::entity_type_keys::EntityType;
 use mcrs_minecraft_entity_value::{Invisible, ShownHealth};
 use mcrs_minecraft_entity_view::{EntitySlotSystems, EntityViews, FramePosed};
 use mcrs_minecraft_entity_visual::{
-    ClientEntityTick, Living, Motion, PacketPath, Placement, Rotation, TickRun,
+    ClientEntityTick, DrawnAt, Living, Motion, PacketPath, TickRun,
 };
 use mcrs_minecraft_game_mode::{GameMode, PlayerGameMode};
+use mcrs_minecraft_motion_state::Transform as PhysicsTransform;
 use mcrs_minecraft_network::join::ServerProfile;
 use mcrs_minecraft_pose::Pose;
 use mcrs_minecraft_protocol_clientbound::clientbound::ClientboundLogin;
@@ -49,7 +50,7 @@ fn spawn_local_player_avatar(
         return;
     }
     let Some(host) = profiles.get(event.entity).ok().and_then(|profile| {
-        host_living_entity(EntityType::Player, profile.id, Placement::default())
+        host_living_entity(EntityType::Player, profile.id, PhysicsTransform::default())
     }) else {
         return;
     };
@@ -100,6 +101,7 @@ fn feed_local_player_tick(
     avatar: Single<
         (
             Entity,
+            &mut DrawnAt,
             &mut Motion,
             &mut Living,
             &mut HostTick,
@@ -110,7 +112,7 @@ fn feed_local_player_tick(
     mut commands: Commands,
 ) {
     let (player, transform, previous, riding) = player.into_inner();
-    let (avatar, mut motion, mut living, mut tick, host) = avatar.into_inner();
+    let (avatar, mut placed, mut motion, mut living, mut tick, host) = avatar.into_inner();
     if host != Some(&HostOf(player)) {
         commands.entity(avatar).insert(HostOf(player));
     }
@@ -120,13 +122,15 @@ fn feed_local_player_tick(
     }
     tick.set_if_neq(riding.map_or(HostTick::Alone, |riding| HostTick::After(riding.0)));
     let yaw = transform.rotation.yaw();
-    let pitch = transform.rotation.pitch();
-    motion.snap(Placement::new(**previous, yaw, pitch));
-    motion.start(
+    let from = transform.with_translation(**previous);
+    motion.previous = from;
+    let started = motion.start(
+        from,
         Some(PacketPath::Linear(transform.translation)),
-        Some(Rotation { yaw, pitch }),
+        Some(transform.rotation.into()),
         1,
     );
+    placed.set_if_neq(DrawnAt(started));
     if living.head_yaw != yaw {
         living.head_turn.start_within(yaw, 1);
     }
@@ -149,7 +153,7 @@ fn place_local_player_avatar(
     avatar: Single<
         (
             Entity,
-            &mut Motion,
+            &mut DrawnAt,
             &Pose,
             &ShownHealth,
             &TickRun,
@@ -161,19 +165,11 @@ fn place_local_player_avatar(
     mut commands: Commands,
 ) {
     let (transform, previous, local, health, invisible, game_mode) = player.into_inner();
-    let (avatar, mut motion, &pose, &shown, run, living, mut views) = avatar.into_inner();
-    let yaw = transform.rotation.yaw();
-    let placement = Placement::new(
-        previous.lerp(
-            transform.translation,
-            run.partial_tick(time.overstep_fraction_f64()),
-        ),
-        yaw,
-        transform.rotation.pitch(),
-    );
-    if motion.current != placement {
-        motion.current = placement;
-    }
+    let (avatar, mut placed, &pose, &shown, run, living, mut views) = avatar.into_inner();
+    placed.set_if_neq(DrawnAt(transform.with_translation(previous.lerp(
+        transform.translation,
+        run.partial_tick(time.overstep_fraction_f64()),
+    ))));
     if pose != local.0.pose {
         commands.entity(avatar).insert(local.0.pose);
     }
@@ -212,7 +208,7 @@ mod tests {
     use mcrs_minecraft_engine_health::{InitialHealth, spawn_health};
     use mcrs_minecraft_entity_kind::CORPSE_REMOVAL_TICKS;
     use mcrs_minecraft_entity_visual::ClientEntity;
-    use mcrs_minecraft_motion_state::Age;
+    use mcrs_minecraft_motion_state::{Age, Rotation};
     use mcrs_minecraft_player_motion_state::PlayerState;
     use mcrs_minecraft_protocol::VarInt;
     use mcrs_minecraft_protocol::uuid::Uuid;
@@ -249,7 +245,8 @@ mod tests {
                     uuid: Uuid::default(),
                 },
                 EntityType::Pig,
-                Motion::new(Placement::default(), DVec3::ZERO),
+                PhysicsTransform::default(),
+                Motion::new(PhysicsTransform::default(), DVec3::ZERO),
                 Age::new(0),
             ))
             .id()
@@ -266,8 +263,12 @@ mod tests {
         let avatar = app
             .world_mut()
             .spawn((
-                host_living_entity(EntityType::Player, Uuid::default(), Placement::default())
-                    .unwrap(),
+                host_living_entity(
+                    EntityType::Player,
+                    Uuid::default(),
+                    PhysicsTransform::default(),
+                )
+                .unwrap(),
                 LocalPlayerAvatar,
                 EntityViews(0),
             ))
@@ -291,10 +292,13 @@ mod tests {
             app.update();
             assert_eq!(views(&app), Some(expected), "{mode:?}");
         }
-        let motion = app.world().get::<Motion>(avatar).unwrap();
-        assert_eq!(motion.current.position, DVec3::new(10.0, 64.0, -3.0));
-        assert_eq!(motion.current.yaw, 90.0);
-        assert_eq!(motion.current.pitch, 15.0);
+        assert_eq!(
+            app.world().get::<DrawnAt>(avatar),
+            Some(&DrawnAt(PhysicsTransform {
+                translation: DVec3::new(10.0, 64.0, -3.0),
+                rotation: Rotation::new(90.0, 15.0),
+            }))
+        );
         let living = app.world().get::<Living>(avatar).unwrap();
         assert_eq!((living.previous_head_yaw, living.head_yaw), (0.0, 90.0));
     }
@@ -415,7 +419,12 @@ mod tests {
             );
         let player = spawn_player(&mut app, DVec3::ZERO, 0.0, 0.0);
         app.world_mut().spawn((
-            host_living_entity(EntityType::Player, Uuid::default(), Placement::default()).unwrap(),
+            host_living_entity(
+                EntityType::Player,
+                Uuid::default(),
+                PhysicsTransform::default(),
+            )
+            .unwrap(),
             LocalPlayerAvatar,
             EntityViews(0),
         ));
@@ -668,7 +677,12 @@ mod tests {
             });
         let player = spawn_player(&mut app, DVec3::new(0.0, 64.0, 0.0), 0.0, 0.0);
         app.world_mut().spawn((
-            host_living_entity(EntityType::Player, Uuid::default(), Placement::default()).unwrap(),
+            host_living_entity(
+                EntityType::Player,
+                Uuid::default(),
+                PhysicsTransform::default(),
+            )
+            .unwrap(),
             LocalPlayerAvatar,
             EntityViews(0),
         ));

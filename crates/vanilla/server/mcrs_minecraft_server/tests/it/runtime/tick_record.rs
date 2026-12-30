@@ -12,11 +12,9 @@ use mcrs_minecraft_engine_cells::DimensionExecutor;
 use mcrs_minecraft_engine_damage::DamageSet;
 use mcrs_minecraft_engine_dimension::{AddDimensionPlugins, Dimension, DimensionLabel};
 use mcrs_minecraft_engine_edge::TileDeltaLog;
-use mcrs_minecraft_engine_entity::Transform;
 use mcrs_minecraft_engine_health::{Died, RespawnRequest, Revived};
 use mcrs_minecraft_engine_inventory_menu::{MenuButtons, MenuCommandsExt, MenuParts};
 use mcrs_minecraft_engine_item::HolderCommandsExt;
-use mcrs_minecraft_engine_mob::{MobExtras, MobSpawnRequest, SpawnSetup};
 use mcrs_minecraft_engine_section::SectionIndex;
 use mcrs_minecraft_engine_shared::GameProfile;
 use mcrs_minecraft_engine_slots::Slots;
@@ -26,6 +24,7 @@ use mcrs_minecraft_item_key::item_keys::Item;
 use mcrs_minecraft_item_stack::{Count, ItemStack, Kind};
 use mcrs_minecraft_menu_key::menu_keys::MenuType;
 use mcrs_minecraft_mob_ai::Anger;
+use mcrs_minecraft_motion_state::Transform;
 use mcrs_minecraft_network::Instant;
 use mcrs_minecraft_player_holders::PlayerHolders;
 use mcrs_minecraft_protocol::uuid::Uuid;
@@ -224,13 +223,7 @@ impl Stage {
                 write_block(server.world(), TORCH, self.torch, BlockUpdateFlags::ALL);
             }
             45 => {
-                server.world().write_message(MobSpawnRequest {
-                    entity_type: EntityType::Wolf,
-                    position: DVec3::new(6.5, 117.0, 12.5),
-                    uuid: 100,
-                    setup: SpawnSetup::First,
-                    extras: MobExtras::default(),
-                });
+                run(server, ann, "summon minecraft:wolf 6.5 117 12.5");
                 run(server, ann, "summon minecraft:pig 14.5 117 4.5");
                 run(server, ann, "summon minecraft:pig 4.5 117 16.5");
                 run(

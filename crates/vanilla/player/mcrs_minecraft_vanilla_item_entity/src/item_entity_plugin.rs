@@ -7,18 +7,17 @@ use bevy_ecs::schedule::SystemSet;
 use bevy_ecs::schedule::common_conditions::any_with_component;
 use bevy_ecs::schedule::common_conditions::on_message;
 use mcrs_minecraft_engine_block_update::BlockDropsRolled;
+use mcrs_minecraft_engine_entity::EntityIndexPlugin;
 use mcrs_minecraft_engine_entity_motion_replication::MotionPublish;
 use mcrs_minecraft_engine_entity_motion_state::MotionPass;
-use mcrs_minecraft_engine_mob::MobPlugin;
 use mcrs_minecraft_engine_mob::MobPublish;
 use mcrs_minecraft_engine_section::SectionMembershipSet;
 use mcrs_minecraft_engine_shared::TileEvents;
 use mcrs_minecraft_engine_tick::TickSet;
 use mcrs_minecraft_item_entity::ItemEntity;
-use mcrs_minecraft_vanilla_item_launch::ItemSpawnRequest;
-use mcrs_minecraft_vanilla_item_launch::LaunchSequence;
 
 use crate::PickedUp;
+use crate::assign_item_id::assign_item_id;
 use crate::block_drops::release_block_drops;
 use crate::collect_items::Claimed;
 use crate::collect_items::collect_items;
@@ -36,7 +35,6 @@ use crate::publish_items::takes_pending;
 use crate::release_motion::forget_item_values;
 use crate::release_motion::release_motion;
 use crate::spawn_motions::spawn_motions;
-use crate::spawn_requested::spawn_requested;
 use crate::step_items::Stepped;
 use crate::step_items::age_items;
 use crate::step_items::any_stepped;
@@ -50,8 +48,8 @@ pub struct ItemEntitySet;
 
 impl Plugin for ItemEntityPlugin {
     fn build(&self, app: &mut App) {
-        if !app.is_plugin_added::<MobPlugin>() {
-            app.add_plugins(MobPlugin);
+        if !app.is_plugin_added::<EntityIndexPlugin>() {
+            app.add_plugins(EntityIndexPlugin);
         }
         app.init_resource::<Stepped>()
             .init_resource::<Released>()
@@ -60,9 +58,7 @@ impl Plugin for ItemEntityPlugin {
             .init_resource::<Claimed>()
             .init_resource::<Merged>()
             .init_resource::<MergePairs>()
-            .init_resource::<LaunchSequence>()
             .add_message::<PickedUp>()
-            .add_message::<ItemSpawnRequest>()
             .configure_sets(
                 FixedUpdate,
                 ItemEntitySet
@@ -85,12 +81,9 @@ impl Plugin for ItemEntityPlugin {
             .add_message::<BlockDropsRolled>()
             .add_systems(
                 FixedUpdate,
-                (
-                    release_block_drops.run_if(on_message::<BlockDropsRolled>),
-                    spawn_requested.run_if(on_message::<ItemSpawnRequest>),
-                )
-                    .chain_ignore_deferred()
-                    .in_set(TickSet::Decide),
+                release_block_drops
+                    .in_set(TickSet::Decide)
+                    .run_if(on_message::<BlockDropsRolled>),
             )
             .add_systems(
                 FixedUpdate,
@@ -110,6 +103,7 @@ impl Plugin for ItemEntityPlugin {
                 publish_stacks.in_set(TickSet::Project).after(MotionPublish),
             )
             .add_observer(release_motion)
+            .add_observer(assign_item_id)
             .add_observer(forget_item_values);
     }
 }
