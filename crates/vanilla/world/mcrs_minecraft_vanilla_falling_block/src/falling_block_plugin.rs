@@ -17,6 +17,7 @@ use mcrs_minecraft_engine_block_update::FallRequest;
 use mcrs_minecraft_engine_bus::ColumnChange;
 use mcrs_minecraft_engine_dimension::AddDimensionPlugins;
 use mcrs_minecraft_engine_dimension::GameRules;
+use mcrs_minecraft_engine_entity::EntityIndexPlugin;
 use mcrs_minecraft_engine_entity_motion_state::MotionPass;
 use mcrs_minecraft_engine_tick::TickSet;
 use mcrs_minecraft_engine_world::DimensionBuilders;
@@ -31,6 +32,7 @@ use crate::PendingFall;
 use crate::apply_landings::apply_landings;
 use crate::begin_falls::begin_falls;
 use crate::begin_ticks::begin_ticks;
+use crate::complete_falling_block::complete_falling_block;
 use crate::decide_falls::decide_falls;
 use crate::fall_request::propose_falls;
 use crate::falling_block_rules::FallingBlockBakeError;
@@ -94,15 +96,19 @@ impl FallingBlockPlugin {
 
 impl Plugin for FallingBlockDimensionPlugin {
     fn build(&self, app: &mut App) {
+        if !app.is_plugin_added::<EntityIndexPlugin>() {
+            app.add_plugins(EntityIndexPlugin);
+        }
         app.init_resource::<GameRules>();
         app.add_message::<FallRequest>()
             .add_message::<ColumnChange>()
+            .add_observer(complete_falling_block)
             .configure_sets(
                 FixedUpdate,
                 (
                     FallingBlockSet::StartReview
                         .in_set(TickSet::WorldWrite)
-                        .after(BlockSimulationSet),
+                        .after_ignore_deferred(BlockSimulationSet),
                     FallingBlockSet::LandingReview
                         .in_set(TickSet::Simulate)
                         .after(MotionPass),
@@ -121,7 +127,7 @@ impl Plugin for FallingBlockDimensionPlugin {
                 )
                     .chain()
                     .in_set(TickSet::WorldWrite)
-                    .after(BlockSimulationSet)
+                    .after_ignore_deferred(BlockSimulationSet)
                     .run_if(resource_exists::<Baked<FallingBlockRules>>),
             )
             .add_systems(

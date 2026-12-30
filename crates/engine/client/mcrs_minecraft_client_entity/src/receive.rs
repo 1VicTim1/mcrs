@@ -3,35 +3,44 @@ use std::num::NonZeroU32;
 use bevy_ecs::prelude::*;
 use glam::DVec3;
 use mcrs_minecraft_attribute_key::attribute_keys::Attribute;
-use mcrs_minecraft_client_player::apply_entity_data;
-use mcrs_minecraft_client_session::{AcceptedEntityData, InSession, JoinedGame, LocalPlayer};
-use mcrs_minecraft_engine_entity::{Riding, Velocity};
-use mcrs_minecraft_engine_entity_data::insert_kind;
+use mcrs_minecraft_client_player::LocalPlayerAvatar;
+use mcrs_minecraft_client_session::{
+    AcceptedEntityData, CurrentDimension, InSession, JoinedGame, LocalPlayer, LocalPlayerSpawned,
+    insert_entity_form,
+};
+use mcrs_minecraft_engine_entity::{Passengers, Riding};
+use mcrs_minecraft_engine_entity_data::{
+    ReceivedData, ReceivedEntity, ReceivedTarget, insert_kind,
+};
 use mcrs_minecraft_engine_mob_attributes::{
     AttributeChanged, AttributeEdit, Attributes, spawn_attributes,
 };
 use mcrs_minecraft_engine_packet_events::Received;
+use mcrs_minecraft_engine_section::LargestEntity;
 use mcrs_minecraft_entity::attribute_bases;
 use mcrs_minecraft_entity_attribute::AttributeInstances;
+use mcrs_minecraft_entity_data_key::registry_keys::DamageType;
 use mcrs_minecraft_entity_key::{Cause, EntityUuid};
 use mcrs_minecraft_entity_kind::{LivingKind, has_kind};
 use mcrs_minecraft_entity_type_key::entity_type_keys::EntityType;
+use mcrs_minecraft_entity_value::{EntityScale, ShownHealth};
 use mcrs_minecraft_entity_visual::{
-    ClientEntity, Equipment, KindData, Living, Motion, OrbTurn, Placement, PlayerPoseTicks,
-    SyncedData, is_simulated,
+    ClientEntity, EntityFormQuery, Equipment, KindData, KindTicks, Living, Motion, OrbTurn,
+    PlayerPoseTicks, entity_box, is_simulated,
 };
 use mcrs_minecraft_entity_visual_frame::{ArmSwing, WardenEvents};
 use mcrs_minecraft_item_registries::registry_names::RegistryNames;
 use mcrs_minecraft_item_table::ItemTable;
-use mcrs_minecraft_motion_state::{Age, BodyState};
+use mcrs_minecraft_motion_state::{Age, BodyState, Rotation, Transform, Velocity};
 use mcrs_minecraft_protocol_clientbound::clientbound::{
     ClientboundAddEntity, ClientboundDamageEvent, ClientboundEntityEvent, ClientboundHurtAnimation,
-    ClientboundLogin, ClientboundRemoveEntities, ClientboundRespawn, ClientboundRotateHead,
-    ClientboundSetEquipment, ClientboundSwingAnimation, ClientboundUpdateAttributes,
+    ClientboundRemoveEntities, ClientboundRotateHead, ClientboundSetEquipment,
+    ClientboundSwingAnimation, ClientboundUpdateAttributes,
 };
 use mcrs_minecraft_protocol_field::entity::MetaDataValue;
 use mcrs_minecraft_protocol_field::{Hand, SwingAnimationKind, entity_data_index};
 use mcrs_minecraft_registries::CurrentRegistries;
+use mcrs_minecraft_resource_id::Id;
 
 use crate::add_entity_data::AddEntityData;
 use crate::fuse::{FUSE_INDEX, Fuse};
@@ -49,12 +58,29 @@ pub const DEATH_EVENT: i8 = ClientboundEntityEvent::DIED;
 #[derive(Message, Clone, Copy, Debug, PartialEq)]
 pub struct EntityDamaged {
     pub entity: Entity,
-    pub damage_type: u32,
+    pub damage_type: Id<DamageType>,
     pub cause: Cause,
     pub source_position: Option<DVec3>,
 }
 
+fn grow_to_form(
+    insert: On<Insert<(KindData, EntityScale)>>,
+    entities: Query<(&EntityType, EntityFormQuery)>,
+    mut largest: ResMut<LargestEntity>,
+) {
+    if let Ok((&kind, form)) = entities.get(insert.entity) {
+        let bounds = entity_box(kind, form.into(), &KindTicks::LARGEST, DVec3::ZERO);
+        let reach = (-bounds.min).max(bounds.max);
+        largest.grow(
+            2.0 * reach.x.max(reach.z) as f32,
+            bounds.max.y as f32,
+            -bounds.min.y as f32,
+        );
+    }
+}
+
 pub(crate) fn add_observers(app: &mut bevy_app::App) {
+    app.add_observer(grow_to_form);
     app.add_observer(on_add_entity)
         .add_observer(on_remove_entities)
         .add_observer(on_rotate_head)
@@ -66,8 +92,8 @@ pub(crate) fn add_observers(app: &mut bevy_app::App) {
         .add_observer(on_entity_event)
         .add_observer(on_warden_event)
         .add_observer(on_swing)
-        .add_observer(on_login)
-        .add_observer(on_respawn)
+        .add_observer(on_enter_dimension)
+        .add_observer(on_local_player_spawned)
         .add_observer(on_set_passengers);
     receive_movement::add_observers(app);
 }
@@ -92,23 +118,19 @@ fn on_add_entity(
         packet.pos.y,
         packet.pos.z.clamp(-WORLD_LIMIT, WORLD_LIMIT),
     );
-    let placement = Placement::new(
-        position,
+    let transform = Transform::from_translation(position).with_rotation(Rotation::new(
         packet.yaw.to_degrees(),
-        packet.pitch.to_degrees().clamp(-90.0, 90.0),
-    );
+        packet.pitch.to_degrees(),
+    ));
     let mut spawned = commands.spawn((
         client,
         kind,
-        Motion::new(placement, packet.pos),
+        Motion::new(transform, packet.pos),
         Age::new(0),
-        SyncedData {
-            kind_data: KindData::initial(kind),
-            ..SyncedData::default()
-        },
         InSession(event.entity),
     ));
     insert_kind(spawned.reborrow(), kind);
+    insert_entity_form(spawned.reborrow(), kind);
     let velocity = packet.movement.0;
     if is_simulated(kind) {
         let start = BodyStart::new(BodyState {
@@ -135,6 +157,7 @@ fn on_add_entity(
     } else {
         spawned.insert(Velocity(velocity));
     }
+    spawned.insert(transform);
     if kind == EntityType::Player {
         spawned.insert((PlayerPoseTicks::default(), VelocityApproach::default()));
     }
@@ -178,20 +201,18 @@ fn on_remove_entities(
     }
 }
 
-fn on_login(
-    _event: On<Received<ClientboundLogin>>,
+fn on_enter_dimension(
+    _event: On<Insert<CurrentDimension>>,
     mut entities: ResMut<NetworkEntities>,
     mut commands: Commands,
 ) {
     entities.despawn_all(commands.reborrow());
 }
 
-fn on_respawn(
-    _event: On<Received<ClientboundRespawn>>,
-    mut entities: ResMut<NetworkEntities>,
-    mut commands: Commands,
-) {
-    entities.despawn_all(commands.reborrow());
+fn on_local_player_spawned(event: On<LocalPlayerSpawned>, mut commands: Commands) {
+    commands
+        .entity(event.entity)
+        .try_remove::<(Riding, Passengers)>();
 }
 
 fn on_rotate_head(
@@ -212,11 +233,12 @@ fn on_set_entity_data(
     entities: Res<NetworkEntities>,
     mut query: Query<(
         &EntityType,
-        &mut SyncedData,
         Option<&mut Fuse>,
         Option<&mut ItemEntityStack>,
         Option<&mut NoGravity>,
     )>,
+    received: Res<ReceivedData>,
+    mut commands: Commands,
 ) {
     let Some(packet) = event.packet() else {
         return;
@@ -224,11 +246,16 @@ fn on_set_entity_data(
     let Some(entity) = entities.get(packet.entity_id.0) else {
         return;
     };
-    let Ok((&kind, mut data, mut fuse, mut stack, mut gravity)) = query.get_mut(entity) else {
+    let Ok((&kind, mut fuse, mut stack, mut gravity)) = query.get_mut(entity) else {
         return;
     };
-    apply_entity_data(&mut data, kind, &packet.metadata.0);
-    for entry in &packet.metadata.0 {
+    let entries = &packet.metadata.0;
+    received.receive(
+        kind,
+        entries,
+        &mut ReceivedEntity::new(ReceivedTarget::Other, commands.entity(entity)),
+    );
+    for entry in entries {
         match (
             entry.index,
             &entry.value,
@@ -318,17 +345,20 @@ fn on_update_attributes(
 
 pub(crate) fn sync_scale(
     mut changes: MessageReader<AttributeChanged>,
-    mut entities: Query<(&Attributes, &mut SyncedData), Without<LocalPlayer>>,
+    entities: Query<(&Attributes, Option<&EntityScale>), Without<LocalPlayer>>,
+    mut commands: Commands,
 ) {
     for change in changes.read() {
         if change.attribute != Attribute::Scale {
             continue;
         }
-        let Ok((attributes, data)) = entities.get_mut(change.target) else {
+        let Ok((attributes, held)) = entities.get(change.target) else {
             continue;
         };
-        if let Some(scale) = attributes.instances().value(Attribute::Scale) {
-            data.map_unchanged(|data| &mut data.scale).set_if_neq(scale);
+        if let Some(scale) = attributes.instances().value(Attribute::Scale)
+            && held.copied().unwrap_or_default().0 != scale
+        {
+            commands.entity(change.target).insert(EntityScale(scale));
         }
     }
 }
@@ -338,7 +368,9 @@ fn on_damage_event(
     entities: Res<NetworkEntities>,
     connections: Query<&JoinedGame>,
     own_player: Query<Entity, With<LocalPlayer>>,
+    avatar: Query<Entity, With<LocalPlayerAvatar>>,
     clients: Query<&ClientEntity>,
+    registries: Option<Res<CurrentRegistries>>,
     mut living: Query<&mut Living>,
     mut damaged: MessageWriter<EntityDamaged>,
 ) {
@@ -349,19 +381,28 @@ fn on_damage_event(
     let own = connections
         .get(event.entity)
         .is_ok_and(|joined| joined.player_id == network_id);
-    let entity = if own {
-        own_player.single().ok()
+    let (entity, drawn) = if own {
+        (own_player.single().ok(), avatar.single().ok())
     } else {
-        entities.get(network_id)
+        let entity = entities.get(network_id);
+        (entity, entity)
     };
-    let Some(entity) = entity else {
-        return;
-    };
-    if let Ok(mut living) = living.get_mut(entity) {
+    if let Some(drawn) = drawn
+        && let Ok(mut living) = living.get_mut(drawn)
+    {
         living.hurt();
         living.walk.hurt();
     }
-    let Ok(damage_type) = u32::try_from(packet.damage_type.0) else {
+    let (Some(entity), Some(types), Ok(wire)) = (
+        entity,
+        registries
+            .as_ref()
+            .and_then(|registries| registries.entries::<DamageType>()),
+        u16::try_from(packet.damage_type.0),
+    ) else {
+        return;
+    };
+    let Some(damage_type) = Id::checked(wire, types.len()) else {
         return;
     };
     let uuid_of = |shifted_id: i32| {
@@ -384,11 +425,24 @@ fn on_damage_event(
 fn on_hurt_animation(
     event: On<Received<ClientboundHurtAnimation>>,
     entities: Res<NetworkEntities>,
+    connections: Query<&JoinedGame>,
+    avatar: Query<Entity, With<LocalPlayerAvatar>>,
     mut living: Query<&mut Living>,
 ) {
-    if let Some(packet) = event.packet()
-        && let Some(entity) = entities.get(packet.entity_id.0)
-        && let Ok(mut living) = living.get_mut(entity)
+    let Some(packet) = event.packet() else {
+        return;
+    };
+    let network_id = packet.entity_id.0;
+    let own = connections
+        .get(event.entity)
+        .is_ok_and(|joined| joined.player_id == network_id);
+    let drawn = if own {
+        avatar.single().ok()
+    } else {
+        entities.get(network_id)
+    };
+    if let Some(drawn) = drawn
+        && let Ok(mut living) = living.get_mut(drawn)
     {
         living.hurt();
     }
@@ -397,14 +451,15 @@ fn on_hurt_animation(
 fn on_entity_event(
     event: On<Received<ClientboundEntityEvent>>,
     entities: Res<NetworkEntities>,
-    mut data: Query<&mut SyncedData, With<Living>>,
+    living: Query<(), With<Living>>,
+    mut commands: Commands,
 ) {
     if let Some(packet) = event.packet()
         && packet.entity_status == DEATH_EVENT
         && let Some(entity) = entities.get(packet.entity_id)
-        && let Ok(mut data) = data.get_mut(entity)
+        && living.contains(entity)
     {
-        data.health = 0.0;
+        commands.entity(entity).insert(ShownHealth(0.0));
     }
 }
 

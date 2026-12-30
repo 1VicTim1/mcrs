@@ -2,11 +2,14 @@ use bevy::ecs::system::SystemParam;
 use bevy::math::DVec3;
 use bevy::prelude::*;
 use mcrs_minecraft_block::definition::{BlockDefinitions, BlockEntry, BlockStateFlags, Blocks};
-use mcrs_minecraft_client_column_cache::ColumnStore;
+use mcrs_minecraft_client_column_cache::{ClientSectionsPlugin, ColumnStore};
 use mcrs_minecraft_collision_shape::Aabb;
 use mcrs_minecraft_core::{Direction, Rotation};
+use mcrs_minecraft_engine_section::{LargestEntity, SectionSearch};
 use mcrs_minecraft_entity_type_key::entity_type_keys::EntityType;
-use mcrs_minecraft_entity_visual::{Motion, SyncedData};
+use mcrs_minecraft_entity_value::Sitting;
+use mcrs_minecraft_entity_visual::{EntityFormQuery, KindTicks, entity_box};
+use mcrs_minecraft_motion_state::Transform;
 use mcrs_voxel::{BlockPos, BlockStateId};
 
 use crate::frame_target::FrameTargetSystems;
@@ -43,6 +46,9 @@ pub struct SpectatorBlocksPlugin;
 
 impl Plugin for SpectatorBlocksPlugin {
     fn build(&self, app: &mut App) {
+        if !app.is_plugin_added::<ClientSectionsPlugin>() {
+            app.add_plugins(ClientSectionsPlugin);
+        }
         app.init_resource::<SpectatorBlocks>().add_systems(
             PostUpdate,
             index_spectator_blocks
@@ -56,12 +62,21 @@ fn index_spectator_blocks(blocks: Res<Blocks>, mut table: ResMut<SpectatorBlocks
     *table = SpectatorBlocks::of(&blocks.0);
 }
 
+type Cats = (
+    &'static EntityType,
+    (EntityFormQuery, &'static KindTicks),
+    &'static Transform,
+    &'static Sitting,
+);
+
 #[derive(SystemParam)]
 pub struct SpectatorTargets<'w, 's> {
     table: Res<'w, SpectatorBlocks>,
     blocks: Option<Res<'w, Blocks>>,
     store: Option<Res<'w, ColumnStore>>,
-    cats: Query<'w, 's, (&'static EntityType, &'static SyncedData, &'static Motion)>,
+    cats: Query<'w, 's, Cats>,
+    search: SectionSearch<'w, 's>,
+    largest: Res<'w, LargestEntity>,
 }
 
 impl SpectatorTargets<'_, '_> {
@@ -75,7 +90,7 @@ impl SpectatorTargets<'_, '_> {
                     &blocks.0,
                     pos,
                     |at| store.block_or_air(at),
-                    |at| sitting_cat_in_box_above(&self.cats, at),
+                    |at| sitting_cat_in_box_above(&self.cats, &self.search, *self.largest, at),
                 )
             })
     }
@@ -127,19 +142,26 @@ impl SpectatorBlocks {
 }
 
 fn sitting_cat_in_box_above(
-    cats: &Query<(&EntityType, &SyncedData, &Motion)>,
+    cats: &Query<Cats>,
+    search: &SectionSearch,
+    largest: LargestEntity,
     pos: BlockPos,
 ) -> bool {
     let above = DVec3::new(f64::from(pos.x), f64::from(pos.y + 1), f64::from(pos.z));
     let lid_box = Aabb::new(above, above + DVec3::ONE);
-    cats.iter().any(|(&kind, data, motion)| {
-        kind == EntityType::Cat
-            && data.is_sitting()
-            && data.dimensions(kind).is_some_and(|size| {
-                Aabb::of_entity(motion.current.position, size.width, size.height)
-                    .intersects(&lid_box)
-            })
-    })
+    let (low, high) = largest.positions_touching(lid_box.min, lid_box.max);
+    let mut found = false;
+    search.entities_of_sections_in(low, high, |entity| {
+        found |= cats
+            .get(entity)
+            .is_ok_and(|(&kind, (form, ticks), transform, sitting)| {
+                kind == EntityType::Cat
+                    && sitting.0
+                    && entity_box(kind, form.into(), ticks, transform.translation)
+                        .intersects(&lid_box)
+            });
+    });
+    found
 }
 
 fn lid_blocked(
@@ -205,11 +227,15 @@ fn state_role(
 #[cfg(test)]
 mod tests {
     use bevy::ecs::system::RunSystemOnce;
-    use mcrs_minecraft_entity_visual::Placement;
     use mcrs_minecraft_registry_fixtures::{block_state, test_corpus};
 
     use super::*;
+    use mcrs_minecraft_client_column::Column;
+    use mcrs_minecraft_client_column_cache::ColumnChange;
+    use mcrs_minecraft_client_session_fixtures::air_section;
     use mcrs_minecraft_entity_visual::ClientEntity;
+    use mcrs_voxel::ColumnPos;
+    use std::sync::Arc;
 
     #[test]
     fn chr_show_002_the_other_half_of_a_double_chest() {
@@ -381,23 +407,29 @@ mod tests {
             ),
         ];
         for (name, sitting, position, expected) in cases {
-            let mut world = World::new();
+            let mut app = App::new();
+            app.add_plugins(ClientSectionsPlugin);
+            app.world_mut().write_message(ColumnChange::Arrived(
+                ColumnPos::new(0, 0),
+                Arc::new(Column::unlit(0, vec![air_section(0)])),
+            ));
+            app.world_mut().run_schedule(FixedUpdate);
+            let world = app.world_mut();
             world.spawn((
                 ClientEntity {
                     network_id: 1,
                     uuid: mcrs_minecraft_protocol::uuid::Uuid::from_u128(1),
                 },
                 EntityType::Cat,
-                SyncedData {
-                    tame_flags: u8::from(sitting),
-                    ..SyncedData::default()
-                },
-                Motion::new(Placement::new(position, 0.0, 0.0), DVec3::ZERO),
+                Sitting(sitting),
+                Transform::from_translation(position),
             ));
             let found = world
-                .run_system_once(move |cats: Query<(&EntityType, &SyncedData, &Motion)>| {
-                    sitting_cat_in_box_above(&cats, lid)
-                })
+                .run_system_once(
+                    move |cats: Query<Cats>, search: SectionSearch, largest: Res<LargestEntity>| {
+                        sitting_cat_in_box_above(&cats, &search, *largest, lid)
+                    },
+                )
                 .unwrap();
             assert_eq!(found, expected, "{name}");
         }

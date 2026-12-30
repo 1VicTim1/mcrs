@@ -7,15 +7,16 @@ use mcrs_minecraft_client_session::LocalPlayer;
 use mcrs_minecraft_client_world::GuiTick;
 use mcrs_minecraft_client_world::block_target::Target;
 use mcrs_minecraft_client_world::frame_target::{FrameTarget, FrameTargetSystems};
-use mcrs_minecraft_engine_entity::Transform as PhysicsTransform;
 use mcrs_minecraft_engine_entity_visual::CameraMode;
 use mcrs_minecraft_engine_item::Stacks;
 use mcrs_minecraft_engine_mob_attributes::Attributes;
 use mcrs_minecraft_engine_slots::{Selected, Slots};
 use mcrs_minecraft_entity_type_key::entity_type_keys::EntityType;
-use mcrs_minecraft_entity_visual::{Living, SyncedData};
+use mcrs_minecraft_entity_value::ShownHealth;
+use mcrs_minecraft_entity_visual::Living;
 use mcrs_minecraft_game_mode::{GameMode, PlayerGameMode};
 use mcrs_minecraft_item_shape::Holds;
+use mcrs_minecraft_motion_state::Transform as PhysicsTransform;
 
 use mcrs_minecraft_gui_atlas::StitchRequests;
 use mcrs_minecraft_gui_scene::DebugOverlay;
@@ -132,18 +133,26 @@ fn aim_crosshair(
             &PlayerGameMode,
             &PhysicsTransform,
             Option<&LocalMotion>,
+            Option<&Attributes>,
             Option<&Slots>,
             Option<&Selected>,
         ),
         With<LocalPlayer>,
     >,
-    entities: Query<(&EntityType, &SyncedData, Has<Living>)>,
+    entities: Query<(&EntityType, Option<&ShownHealth>, Has<Living>)>,
     stacks: Option<Stacks>,
     spectator_targets: SpectatorTargets,
     mut aim: ResMut<CrosshairAim>,
 ) {
-    let Ok((FrameTarget(target), PlayerGameMode(mode), transform, motion, slots, selected)) =
-        player.single()
+    let Ok((
+        FrameTarget(target),
+        PlayerGameMode(mode),
+        transform,
+        motion,
+        attributes,
+        slots,
+        selected,
+    )) = player.single()
     else {
         aim.set_if_neq(CrosshairAim::default());
         return;
@@ -160,12 +169,15 @@ fn aim_crosshair(
                 .and_then(|(slots, selected)| slots.selected(*selected));
             let view = held.and_then(|stack| stacks.as_ref()?.view(stack));
             let range: Option<AttackRange> = view.as_ref().and_then(Holds::get);
-            let eye = local_dimensions(motion).eye(transform.translation);
+            let eye = local_dimensions(motion, attributes).eye(transform.translation);
             in_attack_reach(range, *mode, eye.distance(hit.point))
         }
         _ => true,
     };
-    let living = in_reach && entity.is_some_and(|(_, data, living)| living && data.health > 0.0);
+    let living = in_reach
+        && entity.is_some_and(|(_, health, living)| {
+            living && !health.copied().unwrap_or_default().is_dying()
+        });
     let spectator_target = *mode == GameMode::Spectator
         && match (target, entity) {
             (Some(Target::Entity(_)), Some((&kind, ..))) => carries_chest(kind),
@@ -443,13 +455,9 @@ mod tests {
                 uuid: mcrs_minecraft_protocol::uuid::Uuid::from_u128(1),
             },
             kind,
-            SyncedData {
-                health: health.unwrap_or(1.0),
-                ..SyncedData::default()
-            },
         ));
-        if health.is_some() {
-            target.insert(Living::default());
+        if let Some(health) = health {
+            target.insert((Living::default(), ShownHealth(health)));
         }
         let entity = target.id();
         app.world_mut().get_mut::<FrameTarget>(player).unwrap().0 =
@@ -511,7 +519,7 @@ mod tests {
             ("survival same", spear, Survival, 6.0, Hidden),
         ];
         let table = test_item_table();
-        let eye = f64::from(local_dimensions(None).eye_height);
+        let eye = f64::from(local_dimensions(None, None).eye_height);
         for (name, range, mode, distance, expected) in cases {
             let (mut app, player) = crosshair_app();
             app.add_plugins(ItemPlugin)
